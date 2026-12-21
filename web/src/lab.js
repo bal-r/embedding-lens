@@ -1,9 +1,9 @@
-// Lab: the experiment results behind the defaults, rendered from data/results/*.json.
+// Numbers & Method: renders experiment tables and bars from web/public/data/results/*.json.
 import { loadResult } from "./data.js";
+import { esc } from "./explorer.js";
 
 const CARDS = [];
 
-// Lower rank renders first
 export function registerCard(fn, rank = 50) {
   CARDS.push({ fn, rank });
 }
@@ -17,7 +17,7 @@ export async function createLab(manifest) {
     if (el) root.append(el);
   }
   if (!root.children.length) {
-    root.innerHTML = `<p class="hint">Experiment results will appear here.</p>`;
+    root.innerHTML = `<p class="hint">Experiment results unavailable.</p>`;
   }
 }
 
@@ -33,10 +33,15 @@ export function bars(rows, { max = 1, format = (v) => v.toFixed(2), color = "var
   const el = document.createElement("div");
   el.className = "bars";
   el.innerHTML = rows
-    .map(({ label, value, tint }) => `
-      <div class="row"><span>${label}</span>
-        <div class="track"><span style="width:${Math.max(0, Math.min(100, (100 * value) / max))}%;background:${tint || color}"></span></div>
-        <span class="val">${format(value)}</span></div>`)
+    .map(({ label, value, tint }) => {
+      const ratio = Math.max(0.03, Math.min(1, value / (max || 1)));
+      return `
+      <div class="row">
+        <span>${esc(label)}</span>
+        <div class="track"><span style="transform:scaleX(${ratio.toFixed(3)});background:${tint || color}"></span></div>
+        <span class="val">${esc(format(value))}</span>
+      </div>`;
+    })
     .join("");
   return el;
 }

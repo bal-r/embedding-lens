@@ -1,49 +1,22 @@
 import "./styles.css";
-import { drawBubbles } from "./bubbles.js";
-import { backend, detectBackend, formatTime, loadManifest, loadReadouts, spriteUrl, timeOf } from "./data.js";
+import { initAnalytics } from "./analytics.js";
+import { backend, detectBackend, loadManifest } from "./data.js";
 import { createExplorer } from "./explorer.js";
 import { createGame } from "./game.js";
 import "./lab-cards.js";
 import { createLab } from "./lab.js";
+import { createPlays } from "./plays.js";
 import { createRerank } from "./rerank.js";
 import { createSearch } from "./search.js";
-import { createTour } from "./tour.js";
-import { isAvailable, visibleIndices } from "./segments.js";
-
-// Moments the hero cycles through
-const FEATURED = ["zugspitze:3", "zugspitze:50", "f16:18", "kart:20", "zugspitze:88", "trex:10"];
-
-async function hero(manifest, state) {
-  const sprite = document.getElementById("hero-sprite");
-  const svg = document.getElementById("hero-bubbles");
-  const caption = document.getElementById("hero-caption");
-  const lens = state.lens;
-  const data = await loadReadouts(state.model, state.tier);
-  const featured = FEATURED.filter((key) => isAvailable(manifest, key));
-  let i = 0;
-  let current;
-  const draw = () => {
-    if (!current) return;
-    const compact = matchMedia("(max-width: 640px)").matches;
-    drawBubbles(svg, data.segments[current][lens], { count: compact ? 5 : 9, minFont: compact ? 9 : 11, compact });
-  };
-  const show = () => {
-    const key = featured[i % featured.length];
-    current = key;
-    const video = manifest.videos.find((v) => v.id === key.split(":")[0]);
-    sprite.style.backgroundImage = `url(${spriteUrl(key)})`;
-    caption.textContent = `${video.title.split(",")[0]} · ${formatTime(timeOf(manifest, key))}`;
-    draw();
-    i++;
-  };
-  show();
-  new ResizeObserver(draw).observe(svg);
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) setInterval(show, 4200);
-}
+import { visibleIndices } from "./segments.js";
+import { parseUrlState, serializeUrlState } from "./url-state.js";
 
 function stats(manifest) {
   const segments = manifest.videos.reduce((n, v) => n + visibleIndices(manifest, v.id).length, 0);
-  const set = (name, value) => document.querySelectorAll(`[data-stat="${name}"]`).forEach((el) => { el.textContent = value; });
+  const set = (name, value) =>
+    document.querySelectorAll(`[data-stat="${name}"]`).forEach((el) => {
+      el.textContent = value;
+    });
   set("segments", segments.toLocaleString());
   set("seconds", manifest.segmentSeconds);
   set("vocab", Math.max(...manifest.tiers.map((t) => t.size)).toLocaleString());
@@ -54,38 +27,78 @@ function statusPill() {
   const help = document.getElementById("backend-help");
   const update = (live) => {
     pill.classList.toggle("live", live);
-    pill.querySelector(".status-text").textContent = live ? "Live backend" : "Precomputed";
+    pill.querySelector(".status-text").textContent = live ? "Live models" : "Static snapshot";
   };
   backend.listeners.add(update);
-  pill.addEventListener("click", () => { help.hidden = false; });
-  document.getElementById("backend-close").addEventListener("click", () => { help.hidden = true; });
-  help.addEventListener("click", (e) => { if (e.target === help) help.hidden = true; });
+  pill.addEventListener("click", () => {
+    help.hidden = false;
+  });
+  document.getElementById("backend-close").addEventListener("click", () => {
+    help.hidden = true;
+  });
+  help.addEventListener("click", (e) => {
+    if (e.target === help) help.hidden = true;
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !help.hidden) help.hidden = true;
+  });
 }
 
 async function main() {
+  // 1. Fire cookieless $pageview FIRST before any history.replaceState touches location.search
+  initAnalytics();
+
   const manifest = await loadManifest();
-  const model = manifest.models.find((m) => m.id === manifest.defaultModel);
-  const state = { model: model.id, lens: model.bestLens, tier: manifest.defaultTier, video: "zugspitze", index: 50 };
   stats(manifest);
   statusPill();
-  hero(manifest, state);
+
+  // 2. Restore shareable state from URL (?v=&i=&m=&l=&w=&c=&q=)
+  const { state, hasPlayParams, hasQueryParam } = parseUrlState(location.search, manifest);
+
   const explorer = createExplorer(manifest, state);
+  const plays = createPlays(manifest, state, explorer);
+  const rerank = createRerank(manifest, state, explorer);
+
+  let readyForUrlSync = false;
+  const syncUrl = () => {
+    if (!readyForUrlSync) return;
+    const nextSearch = serializeUrlState(state, location.search);
+    const nextHref = `${location.pathname}${nextSearch}${location.hash}`;
+    const currHref = `${location.pathname}${location.search}${location.hash}`;
+    if (nextHref !== currHref) {
+      history.replaceState(null, "", nextHref);
+    }
+  };
+
   await explorer.set({});
-  const rerank = createRerank(manifest, state);
-  rerank.render();
-  explorer.onChange(() => rerank.render());
-  const search = createSearch(manifest, state, explorer);
-  createGame(manifest);
+  plays.sync();
+  await rerank.render();
+
+  const search = createSearch(manifest, state, explorer, () => syncUrl());
+  createGame(manifest, explorer);
   createLab(manifest);
+
   let searchModel = state.model;
   explorer.onChange(() => {
+    plays.sync();
+    rerank.render();
+    syncUrl();
     if (searchModel !== state.model) {
       searchModel = state.model;
       search.refresh();
     }
   });
-  const tour = createTour(explorer, state);
-  document.getElementById("start-tour").addEventListener("click", () => tour.start());
+
+  // Enable URL sync for all subsequent interactions (and normalize incoming play params if any)
+  readyForUrlSync = true;
+  if (hasPlayParams || hasQueryParam) {
+    syncUrl();
+    if (!location.hash) {
+      const target = hasQueryParam && !hasPlayParams ? document.getElementById("search") : document.getElementById("explore");
+      target?.scrollIntoView({ behavior: "instant" });
+    }
+  }
+
   detectBackend();
 }
 

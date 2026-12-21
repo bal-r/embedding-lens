@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from lens.config import BEST_METHOD
 from lens.index import load_segments, load_vocab
 from lens.models import MODEL_NAMES, load
+from lens.publication import EXCLUDED_SEGMENTS
 from lens.readout import METHODS, Space, softmax
 from lens.videos import all_segments
 from lens.vocab import VocabularyTier
@@ -58,6 +59,8 @@ def _check(model: str, method: str) -> None:
 
 
 def _segment_index(keys: list[str], segment: str) -> int:
+    if segment in EXCLUDED_SEGMENTS:
+        raise HTTPException(404, f"unknown segment {segment!r}")
     try:
         return keys.index(segment)
     except ValueError:
@@ -131,7 +134,8 @@ def search(req: SearchRequest) -> dict:
     # Relative to the corpus: how unusual is this segment's match for this query?
     z = (sims - sims.mean()) / (sims.std() + 1e-6)
     return {"segments": [{"key": k, "score": float(s), "z": float(zz)}
-                         for k, s, zz in zip(keys, sims, z)]}
+                         for k, s, zz in zip(keys, sims, z)
+                         if k not in EXCLUDED_SEGMENTS]}
 
 
 class RerankRequest(BaseModel):

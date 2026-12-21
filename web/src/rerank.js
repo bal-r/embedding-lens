@@ -1,98 +1,200 @@
-// Rerank: the embedding proposes, a reranker reads video and phrase together and re-sorts.
-// Drawn as a slope chart from the embedding's order to the reranker's, for the moment
-// selected in Explore.
-import { backend, formatTime, liveRerank, loadReadouts, loadRerank, spriteUrl, timeOf } from "./data.js";
+// Rerank: connected second-stage view inside the Workbench. Draws the top-8 slope movement
+// from embedding readout to Qwen3-VL-Reranker 2B (top-50 re-sort) with exact rank delta badges.
+import { backend, formatTime, liveRerank, loadReadouts, loadRerank, spriteUrl, timeOf, youtubeSeconds } from "./data.js";
+import { esc } from "./explorer.js";
 import { busy, waiting } from "./wait.js";
 
 const ROWS = 8;
-const ROW = 30;
+const ROW_H = 34;
 
-export function createRerank(manifest, state) {
+export function createRerank(manifest, state, explorer) {
   const root = document.getElementById("rerank-root");
   const chart = document.getElementById("rerank-chart");
   const meta = document.getElementById("rerank-meta");
+  const emptyBox = document.getElementById("rerank-empty-box");
+  const emptyText = document.getElementById("rerank-empty");
   const liveBtn = document.getElementById("rerank-live");
+  const switchTierBtn = document.getElementById("rerank-switch-tier");
   let current = null;
 
   async function render() {
     const key = `${state.video}:${state.index}`;
-    const model = manifest.models.find((m) => m.id === state.model);
+    const model = manifest.models.find((m) => m.id === state.model) || manifest.models[0];
+    const video = manifest.videos.find((v) => v.id === state.video);
     const lens = model.bestLens;
+    const tierLabel = state.tier === "large" ? "118,979 nouns" : state.tier === "medium" ? "22,985 phrases" : "4,585 tags";
+
     document.getElementById("rerank-sprite").style.backgroundImage = `url(${spriteUrl(key)})`;
-    meta.innerHTML = `<b>${manifest.videos.find((v) => v.id === state.video).title.split(",")[0]} · ${formatTime(timeOf(manifest, key))}</b>
-      ${model.label}, ${state.tier === "large" ? "119k" : state.tier === "medium" ? "23k" : "4.6k"} words`;
-    const [readouts, reranked] = await Promise.all([loadReadouts(state.model, state.tier), loadRerank(state.model, state.tier)]);
-    const before = readouts.segments[key][lens].map(([p]) => p);
+    const clipTime = formatTime(timeOf(manifest, key));
+    const ytNote = video?.offset ? ` (YT ${formatTime(youtubeSeconds(manifest, key))})` : "";
+    meta.innerHTML =
+      `<b>${esc(video.title.split(",")[0])} · ${clipTime}${ytNote}</b>` +
+      `<span>First stage: ${esc(model.label)} (${lens === "centered" ? "mean-centred" : "raw"}) · ${tierLabel}</span>`;
+
+    const [readouts, reranked] = await Promise.all([
+      loadReadouts(state.model, state.tier),
+      loadRerank(state.model, state.tier),
+    ]);
+    const before = readouts.segments[key]?.[lens]?.map(([p, s]) => [p, s]) ?? [];
     const after = reranked?.segments[key];
     current = { key, before };
+
     if (!after) {
       chart.innerHTML = "";
       root.dataset.empty = "";
-      document.getElementById("rerank-empty").textContent = backend.features.includes("rerank")
-        ? "Not precomputed for this model and vocabulary. Rerank it live:"
-        : "Not precomputed for this model and vocabulary. Switch to Qwen3-VL with 23k words in Explore, or start the live backend.";
+      emptyBox.hidden = false;
+      emptyText.textContent =
+        "Precomputed top-50 reranking ships for the 23k and 119k vocabularies across all three encoders. Switch to 23k phrases for instant results.";
+      switchTierBtn.hidden = state.tier !== "small";
       updateLive();
       return;
     }
+
     delete root.dataset.empty;
+    emptyBox.hidden = true;
     draw(before, after, reranked.k);
-    updateLive();
+  }
+
+  function deltaBadge(fromRank, toIndex) {
+    const toRank = toIndex + 1;
+    const diff = fromRank - toRank;
+    if (fromRank > ROWS) {
+      return { text: `+${diff} (#${fromRank})`, cls: "badge-new" };
+    }
+    if (diff > 0) return { text: `+${diff}`, cls: "badge-up" };
+    if (diff < 0) return { text: `−${Math.abs(diff)}`, cls: "badge-down" };
+    return { text: "=", cls: "badge-same" };
   }
 
   function draw(before, after, k) {
-    // after: [phrase, reranker logit, rank in the embedding read-out]
-    const width = chart.getBoundingClientRect().width || 560;
-    const left = 0;
-    const right = width;
-    // On phones the word columns need most of the width; the lines get what is left
-    const narrow = width < 480;
-    const gutter = narrow ? width * 0.42 : Math.min(150, width * 0.32);
-    const height = ROWS * ROW + 34;
+    const width = chart.getBoundingClientRect().width || 640;
+    const compact = width < 560;
+
+    if (compact) {
+      // Clean 2-column structured diff cards on narrow phones so zero text truncates or collides
+      const rightRank = new Map(after.slice(0, ROWS).map(([p], i) => [p, i + 1]));
+      chart.innerHTML = `
+        <div class="rerank-mobile-grid">
+          <div class="rerank-col">
+            <div class="rerank-col-title">First-stage top ${ROWS}</div>
+            <ol class="rerank-list">
+              ${before
+                .slice(0, ROWS)
+                .map(([p], i) => {
+                  const dest = rightRank.get(p);
+                  const dropped = dest === undefined;
+                  const diff = dropped ? null : i + 1 - dest;
+                  return `<li class="${dropped ? "is-dropped" : ""}">
+                    <span class="rr-rank">#${i + 1}</span>
+                    <span class="rr-word">${esc(p)}</span>
+                    <span class="rr-badge ${dropped ? "badge-drop" : diff > 0 ? "badge-up" : diff < 0 ? "badge-down" : "badge-same"}">
+                      ${dropped ? "dropped" : diff > 0 ? `→ #${dest}` : diff < 0 ? `→ #${dest}` : "="}
+                    </span>
+                  </li>`;
+                })
+                .join("")}
+            </ol>
+          </div>
+          <div class="rerank-col">
+            <div class="rerank-col-title">Reranked (from top ${k})</div>
+            <ol class="rerank-list">
+              ${after
+                .slice(0, ROWS)
+                .map(([p, logit, from], j) => {
+                  const b = deltaBadge(from, j);
+                  return `<li>
+                    <span class="rr-rank">#${j + 1}</span>
+                    <span class="rr-word">${esc(p)}</span>
+                    <span class="rr-badge ${b.cls}">${esc(b.text)}</span>
+                    <span class="rr-logit">${logit.toFixed(2)}</span>
+                  </li>`;
+                })
+                .join("")}
+            </ol>
+          </div>
+        </div>`;
+      return;
+    }
+
+    // Desktop / tablet slope chart with exact rank delta badges & scores
+    const leftCol = Math.min(230, Math.round(width * 0.33));
+    const rightCol = Math.min(285, Math.round(width * 0.41));
+    const x1 = leftCol;
+    const x2 = width - rightCol;
+    const mid = (x1 + x2) / 2;
+    const height = ROWS * ROW_H + 44;
+    const y = (i) => 28 + i * ROW_H;
+    const deep = height - 6;
+
     const rightRank = new Map(after.slice(0, ROWS).map(([p], i) => [p, i]));
-    const y = (i) => 22 + i * ROW;
-    const deep = height - 4;
     const lines = [];
-    const labels = [];
-    before.slice(0, ROWS).forEach((p, i) => {
+    const leftRows = [];
+    const rightRows = [];
+
+    before.slice(0, ROWS).forEach(([p], i) => {
       const j = rightRank.get(p);
       const kept = j !== undefined;
-      lines.push(`<path class="${kept ? (j < i ? "up" : j > i ? "down" : "same") : "out"}" d="M${left + gutter},${y(i) - 4} C${width / 2},${y(i) - 4} ${width / 2},${kept ? y(j) - 4 : deep} ${right - gutter},${kept ? y(j) - 4 : deep}"/>`);
-      labels.push(`<text class="w${kept ? "" : " faded"}" x="${left + gutter - 10}" y="${y(i)}" text-anchor="end">${p}</text>`);
+      const cls = kept ? (j < i ? "up" : j > i ? "down" : "same") : "out";
+      const yEnd = kept ? y(j) : deep;
+      lines.push(`<path class="${cls}" d="M${x1 + 6},${y(i)} C${mid},${y(i)} ${mid},${yEnd} ${x2 - 6},${yEnd}" />`);
+      leftRows.push(`
+        <div class="slope-item left${kept ? "" : " is-dropped"}" style="top:${y(i)}px;width:${leftCol}px">
+          ${kept ? "" : '<span class="rr-badge badge-drop">dropped</span>'}
+          <span class="rr-word" title="${esc(p)}">${esc(p)}</span>
+          <span class="rr-rank">#${i + 1}</span>
+        </div>`);
     });
-    after.slice(0, ROWS).forEach(([p, , from], j) => {
+
+    after.slice(0, ROWS).forEach(([p, logit, from], j) => {
       const fromTop = from <= ROWS;
       if (!fromTop) {
-        lines.push(`<path class="new" d="M${left + gutter},${deep} C${width / 2},${deep} ${width / 2},${y(j) - 4} ${right - gutter},${y(j) - 4}"/>`);
+        lines.push(`<path class="new" d="M${x1 + 6},${deep} C${mid},${deep} ${mid},${y(j)} ${x2 - 6},${y(j)}" />`);
       }
-      labels.push(`<text class="w" x="${right - gutter + 10}" y="${y(j)}">${p}${fromTop ? "" : ` <tspan class="from">${narrow ? "" : "from "}#${from}</tspan>`}</text>`);
+      const b = deltaBadge(from, j);
+      rightRows.push(`
+        <div class="slope-item right" style="top:${y(j)}px;width:${rightCol}px">
+          <span class="rr-rank">#${j + 1}</span>
+          <span class="rr-word" title="${esc(p)}">${esc(p)}</span>
+          <span class="rr-badge ${b.cls}">${esc(b.text)}</span>
+          <span class="rr-logit">${logit.toFixed(2)}</span>
+        </div>`);
     });
+
     chart.innerHTML = `
-      <svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Embedding order against reranked order">
-        <text class="head" x="${left + gutter - 10}" y="8" text-anchor="end">Embedding</text>
-        <text class="head" x="${right - gutter + 10}" y="8">Reranked (top ${k})</text>
-        <g class="lines">${lines.join("")}</g>
-        <text class="deeper" x="${left + gutter - 10}" y="${deep + 3}" text-anchor="end">#9–${k}</text>
-        <text class="deeper" x="${right - gutter + 10}" y="${deep + 3}">dropped</text>
-        ${labels.join("")}
-      </svg>`;
+      <div class="slope-stage" style="height:${height}px">
+        <div class="slope-head left" style="width:${leftCol}px">Embedding top ${ROWS}</div>
+        <div class="slope-head right" style="width:${rightCol}px">Qwen3-VL-Reranker (top ${k})</div>
+        <svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Slope comparison from embedding top 8 to reranked top 8">
+          <g class="lines">${lines.join("")}</g>
+        </svg>
+        ${leftRows.join("")}
+        ${rightRows.join("")}
+        <div class="slope-foot left" style="width:${leftCol}px">candidates #9–${k}</div>
+        <div class="slope-foot right" style="width:${rightCol}px">fell out of top ${ROWS}</div>
+      </div>`;
   }
 
   function updateLive() {
-    liveBtn.hidden = !backend.features.includes("rerank");
+    liveBtn.hidden = !backend.features.includes("rerank") || !("empty" in root.dataset);
   }
+
+  switchTierBtn?.addEventListener("click", () => {
+    explorer.set({ tier: "medium" });
+  });
 
   liveBtn.addEventListener("click", async () => {
     if (!current) return;
     const done = busy(liveBtn, "Reranking…");
-    const note = document.getElementById("rerank-empty");
-    root.dataset.empty = "";
-    const stop = waiting(note, "The reranker reads the video once, then each of the 50 phrases with it. This takes a few seconds.");
+    const stop = waiting(emptyText, "Scoring 50 phrases jointly with this 5-second clip…");
     try {
       const result = await liveRerank(current.key, state.model, state.tier);
       delete root.dataset.empty;
+      emptyBox.hidden = true;
       draw(current.before, result.ranked, result.k);
     } catch {
-      note.textContent = "The backend could not rerank this moment (it needs the frames and the reranker weights).";
+      emptyText.textContent =
+        "Live reranking timed out or has no cached frames on the remote server. Switch to 23k or 119k phrases to inspect the precomputed top-50 rerank.";
+      switchTierBtn.hidden = false;
     } finally {
       done();
       stop();
@@ -100,6 +202,14 @@ export function createRerank(manifest, state) {
   });
 
   backend.listeners.add(updateLive);
-  new ResizeObserver(() => current && render()).observe(chart);
+  let lastWidth = 0;
+  new ResizeObserver((entries) => {
+    const w = Math.round(entries[0]?.contentRect?.width || 0);
+    if (current && w && Math.abs(w - lastWidth) > 4) {
+      lastWidth = w;
+      render();
+    }
+  }).observe(chart);
+
   return { render };
 }
