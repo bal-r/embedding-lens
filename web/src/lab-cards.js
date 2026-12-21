@@ -52,9 +52,9 @@ registerCard(async ({ loadResult, labels }) => {
     title: "Visible precision@5 by model, readout, and vocabulary",
     takeaway: {
       readable:
-        "How often the top 5 auto-tags are actually visible in the clip. Handing models a bigger dictionary lowers raw accuracy on every model; mean-centring holds up best at 119k words.",
+        "How often the top 5 auto-tags actually appear in the video. Bigger dictionaries add noise on every model; subtracting the average vector protects 119k-word tagging best before reranking.",
       jargon:
-        "Top-5 visible precision across 12 stratified clips (60 slots/cell). Scaling |V| from 4,585 tags to 118,979 WordNet nouns lowers raw precision@5 on all three encoders; mean-centring degrades least at 119k.",
+        "Top-5 visual precision across 12 stratified clips (60 slots/cell). Scaling |V| from 4,585 to 118,979 lowers raw cos(v, t) precision@5 across all encoders; mean-centring degrades least at |V| = 118,979.",
     },
     wide: true,
     body: wrap,
@@ -105,8 +105,8 @@ registerCard(async ({ loadResult, labels }) => {
   return card({
     title: `Top-${result.k} cross-modal reranking (Qwen3-VL-Reranker 2B)`,
     takeaway: {
-      readable: `A fast second pass that re-reads the clip alongside the top 50 guesses adds +${Math.round(mean * 100)} percentage points on average — turning SigLIP 2 at 119k nouns from 48% into 95%.`,
-      jargon: `Precision@5 before → after joint video-phrase cross-attention re-scoring across ${gains.length} configurations (mean Δ +${Math.round(mean * 100)} pp). Eliminates 119k WordNet dilution on SigLIP 2 (48% → 95%).`,
+      readable: `Letting a second-pass model watch the clip alongside the top 50 guesses adds +${Math.round(mean * 100)} points on average — turning fast, noisy 119k-word tagging on SigLIP 2 into 95% accuracy in ~4 seconds.`,
+      jargon: `Precision@5 before → after Qwen3-VL-Reranker 2B cross-attention over top-50 bi-encoder candidates (mean Δ +${Math.round(mean * 100)} pp across ${gains.length} setups; SigLIP 2 at |V| = 118,979: 48% → 95%).`,
     },
     wide: true,
     body,
@@ -137,8 +137,8 @@ registerCard(async ({ loadResult }) => {
     title: "Automatic metrics vs. visible precision (Spearman r)",
     takeaway: {
       readable:
-        "If you optimize auto-tagging by checking whether tags can find the clip back, accuracy gets worse. Agreement with a second model tracks what people actually see.",
-      jargon: `Spearman rank correlation with precision@5 across ${data.configurations} configurations. Round-trip clip retrieval (ρ = −0.60) rewards rare identifiers; cross-encoder agreement correlates positively (+0.62).`,
+        "Don't benchmark an auto-tagger by checking whether its tags find the same clip back: rare, quirky words act like barcodes without describing the scene. Agreement between two independent models tracks real accuracy.",
+      jargon: `Spearman ρ against precision@5 across ${data.configurations} configurations. Round-trip text→video recall@5 correlates negatively (ρ = −0.60); secondary-encoder percentile agreement correlates positively (ρ = +0.62).`,
     },
     body,
   });
@@ -170,9 +170,9 @@ registerCard(async ({ loadResult, labels }) => {
     title: "Cross-modal cosine mean and hub share",
     takeaway: {
       readable:
-        "In EmbeddingGemma 2, every clip already looks fairly close to every word (0.56), so a few generic short words win by default until you subtract the average.",
+        "Out of the box, EmbeddingGemma 2 scores almost every video and word as fairly similar, which lets generic 3-letter words win by default unless you subtract the average vector first.",
       jargon:
-        "Mean cos(v, t) across all segment-phrase pairs. EmbeddingGemma 2 exhibits a narrow cross-modal cone (μ = 0.56), concentrating hub mass in top-10 slots until modality means are subtracted.",
+        "Mean cross-modal cos(v, t) and top-10 hub occupancy. EmbeddingGemma 2 packs modalities into a narrow cone (μ = 0.56), concentrating hub tokens until per-modality means are subtracted.",
     },
     body,
   });
@@ -217,9 +217,9 @@ registerCard(async ({ loadResult, labels }) => {
     title: "Hub corrections: cross-model agreement vs. round-trip recall@5",
     takeaway: {
       readable:
-        "Common cleanup tricks (z-score, CSLS) make clip lookup numbers look better while pulling tags further from what a second model agrees is on screen.",
+        "Popular math fixes for repetitive tags make clip-lookup benchmarks look much higher on paper while actually picking worse labels for what is on screen.",
       jargon:
-        "Evaluated at N = 291, |V| = 22,985. Values report cross-encoder mean percentile · round-trip clip recall@5. Z-score and CSLS raise recall@5 while lowering cross-model agreement.",
+        "Evaluated over N = 291, |V| = 22,985 (cross-encoder mean percentile · 5-phrase centroid recall@5). Z-score and CSLS inflate recall@5 while depressing cross-encoder agreement.",
     },
     wide: true,
     body: wrap,
@@ -243,9 +243,9 @@ registerCard(async ({ loadResult, labels }) => {
     title: "Top-k cosine vs. non-negative sparse decomposition",
     takeaway: {
       readable:
-        "Picking 6 distinct words instead of near-synonyms cuts repetition dramatically and makes clips easy to find again (70%–83% recall@5).",
+        "Picking 6 non-overlapping words instead of 6 near-synonyms makes clips easier to look up in an archive (70%–83%), though the later words fit leftover noise rather than visible objects.",
       jargon:
-        "6-term greedy non-negative matching pursuit in centred space drops pairwise term redundancy from 0.34–0.45 to 0.03–0.08 and lifts round-trip recall@5 to 70%–83%.",
+        "6-step non-negative matching pursuit in centred space drops pairwise term cosine from 0.34–0.45 to 0.03–0.08 and lifts centroid recall@5 to 70%–83%.",
     },
     body: wrap,
   });
@@ -277,9 +277,9 @@ registerCard(async ({ loadResult, labels }) => {
     title: "Prompt template sensitivity (4.6k tags, centred recall@5)",
     takeaway: {
       readable:
-        "Rewording tag prompts barely moves the needle — sticking with each model's default template gets almost all the available performance.",
+        "Wrapping dictionary words in extra prompt templates ('a video of…') barely changes search quality — each model's standard default prompt already gets near-peak results.",
       jargon:
-        "Wrapping phrases in video templates or prompt ensembling shifts centred recall@5 by at most a few percentage points; documented defaults sit near ceiling.",
+        "Centred recall@5 across prompt templates at |V| = 4,585. Template ensembling shifts recall@5 by ≤ 3 pp relative to each encoder's documented default prompt.",
     },
     body: wrap,
   });
@@ -323,9 +323,9 @@ registerCard(async ({ loadResult, labels }) => {
     title: "Temporal reversal invariance (1 − cos(forward, reversed))",
     takeaway: {
       readable:
-        "Playing footage backwards barely changes the vector. Use sequence-aware models or frame timelines when direction matters (entering vs. leaving, landing vs. takeoff).",
+        "Playing a clip backwards changes its vector by under 2%. Single-vector search can find an F-16 on a runway, not whether it is landing or taking off — use frame timelines when direction matters.",
       jargon:
-        "Frame reversal shifts Qwen3-VL 2B by Δ = 0.018 (cos = 0.982) and EmbeddingGemma 2 by Δ = 0.019 (cos = 0.981). Frame-averaged SigLIP 2 is invariant (Δ = 0.000).",
+        "1 − cos(v_fwd, v_rev) across N = 291 clips: Δ = 0.018 on Qwen3-VL 2B (cos 0.982), Δ = 0.019 on EmbeddingGemma 2 (cos 0.981), and Δ = 0.000 on frame-mean SigLIP 2.",
     },
     body,
   });
@@ -358,8 +358,8 @@ registerCard(async ({ loadResult, labels }) => {
     title: "Clip vector vs. mean of its own frames (1 − cos)",
     takeaway: {
       readable:
-        "The difference between reading a clip as video vs. averaging still photos captures motion and action — strongest on Qwen3-VL 2B (0.18 gap vs. 0.06 on Gemma 2).",
-      jargon: `Cosine distance between native clip vector and mean frame embedding (Qwen3-VL: 0.18; Gemma 2: 0.06). Action verbs: ${results.map((r) => `${pct(r.action_share_residual)} residual vs. ${pct(r.action_share_content)} full`).join("; ")}.`,
+        "Comparing a full video vector against the average of its still photos isolates motion and camera feel — useful when you care about action verbs rather than background objects.",
+      jargon: `1 − cos(v_video, v̄_frames): 0.18 on Qwen3-VL 2B vs. 0.06 on EmbeddingGemma 2. Action-verb share: ${results.map((r) => `${pct(r.action_share_residual)} residual vs. ${pct(r.action_share_content)} full`).join("; ")}.`,
     },
     body,
   });
@@ -389,9 +389,9 @@ registerCard(async ({ loadResult, labels }) => {
     title: "Game-engine vs. camera separation (ROC AUC)",
     takeaway: {
       readable:
-        "Spotting simulator footage looks solved on mixed videos (0.96 AUC), because jets and dinosaurs give it away. On real karting vs. a racing sim, accuracy collapses toward random guessing.",
+        "A 'real camera vs. video game' detector looks solved on mixed footage only because jets and mountains give it away. On real helmet-cam karting vs. a racing simulator, it drops near a coin flip.",
       jargon:
-        "Linear probe along (t_game − t_camera). Achieves 0.95–0.96 ROC AUC across all 6 videos via subject nouns; drops to 0.61 (Qwen3-VL), 0.55 (SigLIP 2), and 0.50 (Gemma 2) on karting vs. Assetto Corsa.",
+        "Linear probe along (t_game − t_camera): ROC AUC = 0.95–0.96 across all 6 videos via domain nouns, dropping to 0.61 (Qwen3-VL), 0.55 (SigLIP 2), and 0.50 (Gemma 2) on matched motorsport.",
     },
     body,
   });
@@ -414,9 +414,9 @@ registerCard(async ({ loadResult, labels }) => {
     title: "Indexing throughput on Apple M3 Pro (18 GB)",
     takeaway: {
       readable:
-        "For building a large tag dictionary locally on a Mac, EmbeddingGemma 2 encodes words nearly 10× faster than Qwen3-VL 2B (5.5 min vs. 52.2 min for 119k nouns).",
+        "If you index a large tag dictionary locally on a Mac, EmbeddingGemma 2 encodes words nearly 10× faster than Qwen3-VL 2B (5.5 min vs. 52 min for 119k words), and tagging each new clip takes under 2 ms.",
       jargon:
-        "Text throughput: EmbeddingGemma 2 encodes 363 phrases/s vs. 38 phrases/s for Qwen3-VL 2B (9.6× speedup; 5.5 min vs. 52.2 min for |V| = 118,979). Cached lookup is a single matmul (< 2 ms).",
+        "Apple M3 Pro (18 GB MPS): 363 phrases/s on EmbeddingGemma 2 vs. 38 phrases/s on Qwen3-VL 2B (5.5 min vs. 52.2 min at |V| = 118,979); cached matmul readout < 2 ms/clip.",
     },
     body: wrap,
   });

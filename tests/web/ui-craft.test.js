@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { TAB_COPY, TAB_IDS } from "../../web/src/copy-mode.js";
+import { LAB_SUBTITLE } from "../../web/src/copy-mode.js";
 import { PLAYS } from "../../web/src/plays.js";
 import { isAvailable } from "../../web/src/segments.js";
 
@@ -75,17 +75,33 @@ test("CSS gates every :hover inside @media (hover: hover) and (pointer: fine) an
   assert.match(css, /env\(safe-area-inset-top/);
 });
 
-test("every tab has both readable and jargon copy, and disclaimers stay out of scientific views", () => {
-  for (const id of [...TAB_IDS, "rerank"]) {
-    assert.ok(TAB_COPY[id]?.readable?.trim().length > 20, `${id}: missing readable copy`);
-    assert.ok(TAB_COPY[id]?.jargon?.trim().length > 20, `${id}: missing jargon copy`);
-    assert.notEqual(TAB_COPY[id].readable, TAB_COPY[id].jargon, `${id}: readable and jargon must differ`);
+test("all 5 sections stay visible on one page, toggle lives only inside #lab, and disclaimers stay out", () => {
+  for (const id of ["findings", "explore", "search", "game", "lab"]) {
+    assert.doesNotMatch(
+      html,
+      new RegExp(`<section[^>]*id="${id}"[^>]*\\bhidden\\b`),
+      `section #${id} must be visible on the single page`,
+    );
   }
+  const headerBlock = html.match(/<header[\s\S]*?<\/header>/)?.[0] || "";
+  assert.doesNotMatch(headerBlock, /data-mode-btn|mode-toggle/, "mode toggle must not live in header");
+  const labBlock = html.match(/<section id="lab"[\s\S]*?<\/section>/)?.[0] || "";
+  assert.match(labBlock, /id="lab-mode-toggle"/);
+  assert.match(labBlock, /data-mode-btn="readable"/);
+  assert.match(labBlock, /data-mode-btn="jargon"/);
+
+  assert.ok(LAB_SUBTITLE.readable.trim().length > 20);
+  assert.ok(LAB_SUBTITLE.jargon.trim().length > 20);
+  assert.notEqual(LAB_SUBTITLE.readable, LAB_SUBTITLE.jargon);
+
+  const labMatches = [...labCards.matchAll(/takeaway:\s*\{[\s\S]*?readable:\s*["`]([\s\S]*?)["`][\s\S]*?jargon:\s*["`]([\s\S]*?)["`]/g)];
+  assert.equal(labMatches.length, 11, "expected all 11 #lab cards to have readable + jargon takeaways");
+  for (const m of labMatches) {
+    assert.notEqual(m[1], m[2], "readable and jargon takeaways must differ");
+  }
+
   const banned = /withheld from public|one AI annotator|same annotator prompt|at the cost of off-screen|withheld from the public demo/i;
   assert.doesNotMatch(html, banned, "found disclaimer text in index.html");
   assert.doesNotMatch(labCards, banned, "found disclaimer text in lab-cards.js");
   assert.doesNotMatch(explorerSrc, banned, "found disclaimer text in explorer.js");
-  assert.match(html, /id="copy-mode-toggle"/);
-  assert.match(html, /data-mode-btn="readable"/);
-  assert.match(html, /data-mode-btn="jargon"/);
 });

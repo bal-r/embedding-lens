@@ -1,6 +1,6 @@
 import "./styles.css";
 import { initAnalytics } from "./analytics.js";
-import { createTabs, initCopyMode } from "./copy-mode.js";
+import { initLabCopyMode } from "./copy-mode.js";
 import { backend, detectBackend, loadManifest } from "./data.js";
 import { createExplorer } from "./explorer.js";
 import { createGame } from "./game.js";
@@ -55,7 +55,7 @@ async function main() {
   // 1. Fire cookieless $pageview FIRST before any history.replaceState touches location.search
   initAnalytics();
 
-  const copyMode = initCopyMode();
+  const labCopyMode = initLabCopyMode();
   const manifest = await loadManifest();
   stats(manifest);
   statusPill();
@@ -64,22 +64,8 @@ async function main() {
   const { state, hasPlayParams, hasQueryParam } = parseUrlState(location.search, manifest);
 
   const explorer = createExplorer(manifest, state);
+  const plays = createPlays(manifest, state, explorer);
   const rerank = createRerank(manifest, state, explorer);
-
-  const tabs = createTabs({
-    hasPlayParams,
-    hasQueryParam,
-    onLeaveExplore: () => explorer.stopInlinePlayer(),
-    onEnterExplore: () => {
-      rerank.render();
-    },
-  });
-
-  const openWorkbench = (anchor) => {
-    tabs.activateTab("explore", { subAnchor: anchor === "#rerank" ? "#rerank" : null });
-  };
-
-  const plays = createPlays(manifest, state, explorer, openWorkbench);
 
   let readyForUrlSync = false;
   const syncUrl = () => {
@@ -96,20 +82,18 @@ async function main() {
   plays.sync();
   await rerank.render();
 
-  const search = createSearch(manifest, state, explorer, () => syncUrl(), openWorkbench);
-  createGame(manifest, explorer, openWorkbench);
+  const search = createSearch(manifest, state, explorer, () => syncUrl());
+  createGame(manifest, explorer);
   const lab = await createLab(manifest);
 
-  copyMode.onChange((mode) => {
-    plays.syncCopy(mode);
-    explorer.refreshCopy(mode);
+  labCopyMode.onChange((mode) => {
     lab.syncCopy(mode);
   });
 
   let searchModel = state.model;
   explorer.onChange(() => {
     plays.sync();
-    if (tabs.getActiveTab() === "explore") rerank.render();
+    rerank.render();
     syncUrl();
     if (searchModel !== state.model) {
       searchModel = state.model;
@@ -120,6 +104,10 @@ async function main() {
   readyForUrlSync = true;
   if (hasPlayParams || hasQueryParam) {
     syncUrl();
+    if (!location.hash) {
+      const target = hasQueryParam && !hasPlayParams ? document.getElementById("search") : document.getElementById("explore");
+      target?.scrollIntoView({ behavior: "instant" });
+    }
   }
 
   detectBackend();

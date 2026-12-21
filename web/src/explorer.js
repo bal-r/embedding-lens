@@ -1,13 +1,11 @@
 // Workbench: pick a video, scrub 5-second clips, play the 5s YouTube excerpt inline, inspect
 // ranked phrases with proportional score bars, and compare all 3 encoders side by side.
 import { trackModelCompared, trackVideoClipPlayed } from "./analytics.js";
-import { getCopyMode, pickCopy } from "./copy-mode.js";
 import {
   formatScore,
   formatTime,
   loadLanes,
   loadReadouts,
-  plural,
   shortTitle,
   spriteUrl,
   timeOf,
@@ -19,24 +17,23 @@ import { isAvailable, visibleIndices } from "./segments.js";
 import { buildCanonicalPlayUrl } from "./url-state.js";
 
 const LENS_NOTES = {
-  raw: {
-    readable: "Direct match score without cleanup. Best out of the box on Qwen3-VL 2B (80%) and SigLIP 2 (75%).",
-    jargon: "Direct cosine similarity cos(v, t). Peak precision@5 on Qwen3-VL 2B (80% at 23k) and SigLIP 2 (75% at 23k).",
-  },
-  centered: {
-    readable: "Subtracts the average clip and average word first so generic filler words stop winning. Essential for EmbeddingGemma 2.",
-    jargon: "Cosine after subtracting corpus mean v̄ and vocabulary mean t̄. Suppresses modality-cone hubs on EmbeddingGemma 2.",
-  },
-  sparse: {
-    readable: "Picks 6 non-repeating words that together fingerprint this clip. High clip lookup, noisy for user-facing tags.",
-    jargon: "6-step non-negative matching pursuit in centred space; minimises inter-term cosine while fitting residual directions.",
-  },
+  raw: "Direct cosine cos(v, t) — highest visible precision on Qwen3-VL 2B (80%) and SigLIP 2 (75%).",
+  centered: "Subtracts mean video and phrase vectors first to remove EmbeddingGemma 2’s hub bias.",
+  sparse: "6 non-overlapping phrases fitted to centred residuals — strong clip recall, noisy tags.",
 };
 
 const LENS_TITLES = { raw: "Raw cosine", centered: "Mean-centred", sparse: "Sparse sum" };
 const TIER_LABELS = { small: "4.6k", medium: "23k", large: "119k" };
 const SHORT_MODELS = { qwen3vl: "Qwen3-VL 2B", gemma2: "EmbeddingGemma 2", siglip2: "SigLIP 2" };
-const LANE_COUNT = 6;
+const SHORT_VIDEO_NAMES = {
+  zugspitze: "Zugspitze",
+  wetterstein: "Wetterstein",
+  kart: "Battaring kart",
+  f16: "DCS F-16",
+  assetto: "Assetto Corsa",
+  trex: "Chrome T-Rex",
+};
+const LANE_COUNT = 4;
 
 // Hubs named in the published findings: short tokens that EmbeddingGemma 2's raw cone puts on top
 // of unrelated clips, plus rare anchors the sparse readout leans on. A word being short is not
@@ -68,33 +65,21 @@ export function createExplorer(manifest, state) {
   const listeners = new Set();
 
   let playingClipKey = null;
-  let lastFit = null;
 
-  function updateLensNote(mode = getCopyMode()) {
-    const el = $("lens-note");
-    if (!el) return;
-    let note = pickCopy(LENS_NOTES[state.lens], mode);
-    if (state.lens === "sparse" && lastFit !== null && !state.compare) {
-      note += ` Fits ${Math.round(lastFit * 100)}% of this clip vector's direction.`;
-    }
-    el.textContent = note;
-  }
-
-  // Video tabs
+  // Compact horizontal video selector pills
   for (const video of manifest.videos) {
     const tab = document.createElement("button");
     tab.className = "video-tab";
     tab.type = "button";
     tab.role = "tab";
     tab.dataset.video = video.id;
+    tab.title = `${video.title} (${video.world === "sim" ? "Sim" : "Camera"})`;
     const middle = video.thumbnailIndex ?? Math.floor(video.segments / 2);
-    const count = visibleIndices(manifest, video.id).length;
+    const label = SHORT_VIDEO_NAMES[video.id] || shortTitle(video);
     tab.innerHTML = `
-      <span class="thumb" style="background-image:url(${spriteUrl(`${video.id}:${middle}`)})">
-        <span class="world">${video.world === "sim" ? "Sim" : "Camera"}</span>
-      </span>
-      <span class="name" title="${esc(video.title)}">${esc(shortTitle(video))}</span>
-      <span class="sub">${plural(count, "clip")} · ${formatTime(video.duration)}</span>`;
+      <span class="mini-thumb" style="background-image:url(${spriteUrl(`${video.id}:${middle}`)})" aria-hidden="true"></span>
+      <span class="name">${esc(label)}</span>
+      <span class="sub">${formatTime(video.duration)}</span>`;
     tab.addEventListener("click", () => {
       const targetIndex = video.id === state.video ? state.index : (video.thumbnailIndex ?? 0);
       set({ video: video.id, index: targetIndex });
@@ -378,8 +363,11 @@ export function createExplorer(manifest, state) {
 
     const primaryData = (await loadReadouts(state.model, state.tier)).segments[key];
     const { words, fit } = extractWords(primaryData, state.lens);
-    lastFit = fit;
-    updateLensNote();
+    let note = LENS_NOTES[state.lens];
+    if (state.lens === "sparse" && fit !== null && !state.compare) {
+      note += ` (${Math.round(fit * 100)}% fit)`;
+    }
+    $("lens-note").textContent = note;
 
     // Vector delta since the previous clip, always named after the model it belongs to
     const prevKey = `${state.video}:${state.index - 1}`;
@@ -459,7 +447,7 @@ export function createExplorer(manifest, state) {
     listeners.forEach((fn) => fn(state, options));
   }
 
-  return { set, onChange: (fn) => listeners.add(fn), stopInlinePlayer, refreshCopy: updateLensNote };
+  return { set, onChange: (fn) => listeners.add(fn), stopInlinePlayer };
 }
 
 export function offsetOf(manifest, videoId) {
