@@ -124,8 +124,12 @@ def export_readouts(name: str, tier: str, space: Space, keys: list[str], videos:
             "centered": [[p, _r(s)] for p, s in space.top(v, TOP, "centered")],
             "sparse": {"terms": [[p, _r(w)] for p, w in terms], "fit": _r(fit, 3)},
         }
-        # What changed since the previous moment of the same video
-        if i > 0 and keys[i - 1].split(":")[0] == key.split(":")[0]:
+        # What changed since the previous public moment of the same video
+        if (
+            i > 0
+            and keys[i - 1] not in EXCLUDED_SEGMENTS
+            and keys[i - 1].split(":")[0] == key.split(":")[0]
+        ):
             amount, appeared, faded = change(space, videos[i - 1], v, 4)
             readouts[key]["change"] = {"amount": _r(amount, 3), "appeared": appeared, "faded": faded}
     _write(DATA_OUT / "readouts" / f"{name}.{tier}.json", {"keys": list(readouts), "segments": readouts})
@@ -190,6 +194,8 @@ def export_results() -> None:
     folder = DATA_OUT / "results"
     folder.mkdir(parents=True, exist_ok=True)
     for path in RESULTS_DIR.glob("*.json"):
+        if path.name.startswith("delta_"):
+            continue
         shutil.copy(path, folder / path.name)
 
 

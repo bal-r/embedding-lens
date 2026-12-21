@@ -1,26 +1,66 @@
-// Explore: pick a video, scrub its moments, read each one out through a model and a lens.
-import { drawBubbles } from "./bubbles.js";
-import { formatTime, loadLanes, loadReadouts, spriteUrl, timeOf, youtubeUrl } from "./data.js";
-import { visibleIndices } from "./segments.js";
+// Workbench: pick a video, scrub 5-second clips, play the 5s YouTube excerpt inline, inspect
+// ranked phrases with proportional score bars, and compare all 3 encoders side by side.
+import { trackModelCompared, trackVideoClipPlayed } from "./analytics.js";
+import {
+  formatScore,
+  formatTime,
+  loadLanes,
+  loadReadouts,
+  plural,
+  shortTitle,
+  spriteUrl,
+  timeOf,
+  youtubeEmbedUrl,
+  youtubeSeconds,
+  youtubeUrl,
+} from "./data.js";
+import { isAvailable, visibleIndices } from "./segments.js";
+import { buildCanonicalPlayUrl } from "./url-state.js";
 
 const LENS_NOTES = {
-  raw: "Plain closeness. For Qwen3-VL and SigLIP 2 this is the most faithful read-out: checked against the frames, it beats every correction.",
+  raw: "Direct cosine similarity cos(v, t). Highest visible precision on Qwen3-VL 2B (80% at 23k) and SigLIP 2 (75% at 23k).",
   centered:
-    "Each modality's average removed first, closing the gap between video and text vectors. It rescues EmbeddingGemma 2, where every video sits close to every word, and holds up best as the vocabulary grows.",
+    "Subtracts mean video and mean phrase vectors before cosine comparison. Fixes EmbeddingGemma 2's crowded raw cone (52% → 55% at 23k; 42% → 50% at 119k).",
   sparse:
-    "A few words whose vectors add up to this moment's vector, each explaining something the others don't. The first word is usually right; the later ones tend to be oddly specific.",
+    "Greedy non-negative sum of 6 centred phrase vectors. Minimises redundancy and raises clip recall@5, while later terms drift off-screen.",
 };
+
+const LENS_TITLES = { raw: "Raw cosine", centered: "Mean-centred", sparse: "Sparse sum" };
 const TIER_LABELS = { small: "4.6k", medium: "23k", large: "119k" };
+const SHORT_MODELS = { qwen3vl: "Qwen3-VL 2B", gemma2: "EmbeddingGemma 2", siglip2: "SigLIP 2" };
 const LANE_COUNT = 6;
+const BAR_NOTE = `<p class="phrase-foot">Bars start at 0 and scale to each list's #1 score.</p>`;
+
+// Hubs named in the published findings: short tokens that EmbeddingGemma 2's raw cone puts on top
+// of unrelated clips, plus rare anchors the sparse readout leans on. A word being short is not
+// enough (ice, car, jet and ski are real, visible answers).
+const KNOWN_HUBS = /^(net|mew|emu|bug|hen|ewe)$|myotis|greenling|corydalis|pleurothallis|spectrograph|twitterer|intelnet|spadefoot|beggarman/;
+export const isKnownHub = (phrase) => KNOWN_HUBS.test(String(phrase).toLowerCase());
+
+export function esc(text) {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 
 export function createExplorer(manifest, state) {
   const $ = (id) => document.getElementById(id);
   const tabs = $("video-tabs");
   const strip = $("strip");
   const labels = $("strip-labels");
-  const bubbles = $("bubbles");
-  const list = $("wordlist");
+  const phraseView = $("phrase-view");
+  const playerWrap = $("moment-player-wrap");
+  const spriteEl = $("moment-sprite");
+  const playToggle = $("play-clip-toggle");
+  const compareToggle = $("compare-toggle");
+  const prevBtn = $("prev-clip");
+  const nextBtn = $("next-clip");
+  const copyBtn = $("copy-play-link");
   const listeners = new Set();
+
+  let playingClipKey = null;
 
   // Video tabs
   for (const video of manifest.videos) {
@@ -30,29 +70,37 @@ export function createExplorer(manifest, state) {
     tab.role = "tab";
     tab.dataset.video = video.id;
     const middle = video.thumbnailIndex ?? Math.floor(video.segments / 2);
+    const count = visibleIndices(manifest, video.id).length;
     tab.innerHTML = `
-      <span class="thumb" style="background-image:url(${spriteUrl(`${video.id}:${middle}`)})"></span>
-      <span class="world">${video.world === "sim" ? "rendered" : "camera"}</span>
-      <span class="name">${video.title}</span>`;
-    tab.addEventListener("click", () => set({ video: video.id, index: Math.min(state.index, video.segments - 1) }));
+      <span class="thumb" style="background-image:url(${spriteUrl(`${video.id}:${middle}`)})">
+        <span class="world">${video.world === "sim" ? "Sim" : "Camera"}</span>
+      </span>
+      <span class="name" title="${esc(video.title)}">${esc(shortTitle(video))}</span>
+      <span class="sub">${plural(count, "clip")} · ${formatTime(video.duration)}</span>`;
+    tab.addEventListener("click", () => {
+      const targetIndex = video.id === state.video ? state.index : (video.thumbnailIndex ?? 0);
+      set({ video: video.id, index: targetIndex });
+    });
     tabs.append(tab);
   }
 
-  // Model and lens pickers
+  // Model, readout, and vocabulary pickers
   const modelPicker = $("model-picker");
   for (const m of manifest.models) {
     const b = document.createElement("button");
     b.type = "button";
     b.dataset.model = m.id;
-    b.textContent = m.label;
-    b.title = `${m.kind}, ${m.dim} dimensions`;
-    b.addEventListener("click", () => set({ model: m.id }));
+    b.textContent = SHORT_MODELS[m.id] || m.label;
+    b.title = `${m.label} (${m.kind}, ${m.dim}-d)`;
+    b.addEventListener("click", () => set({ model: m.id, compare: false }));
     modelPicker.append(b);
   }
+
   $("lens-picker").addEventListener("click", (e) => {
     const lens = e.target.closest("button")?.dataset.lens;
     if (lens) set({ lens });
   });
+
   const tierPicker = $("tier-picker");
   for (const t of manifest.tiers) {
     const b = document.createElement("button");
@@ -64,19 +112,100 @@ export function createExplorer(manifest, state) {
     tierPicker.append(b);
   }
 
-  strip.addEventListener("keydown", (e) => {
-    const video = manifest.videos.find((v) => v.id === state.video);
-    const indices = visibleIndices(manifest, video.id);
+  // Compare all 3 models toggle
+  compareToggle.addEventListener("click", () => {
+    const next = !state.compare;
+    set({ compare: next });
+    trackModelCompared({
+      video: state.video,
+      index: state.index,
+      lens: state.lens,
+      tier: state.tier,
+      enabled: next,
+    });
+  });
+
+  // Inline 5-second YouTube clip player toggle
+  function stopInlinePlayer() {
+    playingClipKey = null;
+    playerWrap.hidden = true;
+    playerWrap.innerHTML = "";
+    spriteEl.hidden = false;
+    playToggle.setAttribute("aria-pressed", "false");
+    playToggle.textContent = "Play 5s clip";
+  }
+
+  function startInlinePlayer() {
+    const key = `${state.video}:${state.index}`;
+    playingClipKey = key;
+    const src = youtubeEmbedUrl(manifest, key);
+    const ytStart = youtubeSeconds(manifest, key);
+    spriteEl.hidden = true;
+    playerWrap.hidden = false;
+    playerWrap.innerHTML = `
+      <iframe
+        src="${esc(src)}"
+        title="5-second YouTube clip (${esc(state.video)} ${formatTime(timeOf(manifest, key))})"
+        allow="autoplay; encrypted-media; picture-in-picture"
+        referrerpolicy="strict-origin-when-cross-origin"
+        allowfullscreen
+      ></iframe>`;
+    playToggle.setAttribute("aria-pressed", "true");
+    playToggle.textContent = "Back to frames";
+    trackVideoClipPlayed({
+      video: state.video,
+      index: state.index,
+      youtube_start: ytStart,
+    });
+  }
+
+  playToggle.addEventListener("click", () => {
+    if (playingClipKey) stopInlinePlayer();
+    else startInlinePlayer();
+  });
+
+  // Step buttons & keyboard scrubbing (NO animation on keyboard actions!)
+  function stepClip(delta, instant = false) {
+    const indices = visibleIndices(manifest, state.video);
     const current = indices.indexOf(state.index);
-    if (e.key === "ArrowRight") set({ index: indices[Math.min(current + 1, indices.length - 1)] });
-    else if (e.key === "ArrowLeft") set({ index: indices[Math.max(current - 1, 0)] });
+    if (current < 0) return;
+    const nextIdx = indices[Math.max(0, Math.min(indices.length - 1, current + delta))];
+    if (nextIdx !== state.index) set({ index: nextIdx }, { instant });
+  }
+
+  prevBtn.addEventListener("click", () => stepClip(-1, true));
+  nextBtn.addEventListener("click", () => stepClip(1, true));
+
+  strip.addEventListener("keydown", (e) => {
+    const indices = visibleIndices(manifest, state.video);
+    if (!indices.length) return;
+    if (e.key === "ArrowRight") stepClip(1, true);
+    else if (e.key === "ArrowLeft") stepClip(-1, true);
+    else if (e.key === "Home") set({ index: indices[0] }, { instant: true });
+    else if (e.key === "End") set({ index: indices[indices.length - 1] }, { instant: true });
     else return;
     e.preventDefault();
   });
 
+  // Copy shareable link
+  let copyTimer = null;
+  copyBtn?.addEventListener("click", async () => {
+    const shareUrl = buildCanonicalPlayUrl(state, location.origin, location.pathname, "#explore");
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      copyBtn.textContent = "Copied link";
+    } catch {
+      copyBtn.textContent = "URL updated";
+    }
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      copyBtn.textContent = "Copy share link";
+    }, 1600);
+  });
+
   let drawnStrip = null;
 
-  async function renderStrip() {
+  async function renderStrip({ instant = false } = {}) {
     const video = manifest.videos.find((v) => v.id === state.video);
     const [lanes, readouts] = await Promise.all([loadLanes(state.model), loadReadouts(state.model, state.tier)]);
     const key = `${state.video}:${state.model}:${state.tier}`;
@@ -85,33 +214,33 @@ export function createExplorer(manifest, state) {
       drawnStrip = key;
       strip.innerHTML = "";
       labels.innerHTML = "";
-      const frames = row("frames", "Time");
+      const frames = row("frames", "Clip");
       for (const i of indices) {
         const b = document.createElement("button");
         b.className = "frame-btn";
         b.type = "button";
         b.role = "option";
         b.dataset.index = i;
-        b.title = formatTime(i * manifest.segmentSeconds);
-        b.setAttribute("aria-label", formatTime(i * manifest.segmentSeconds));
+        const tc = formatTime(i * manifest.segmentSeconds);
+        b.title = tc;
+        b.setAttribute("aria-label", `${shortTitle(video)} at ${tc}`);
         b.style.backgroundImage = `url(${spriteUrl(`${video.id}:${i}`)})`;
         b.addEventListener("click", () => set({ index: i }));
         frames.append(b);
       }
       strip.append(frames);
-      // How much the vector moved since the previous moment: peaks are scene changes
-      const changeRow = row("lane", "change");
+
+      const changeRow = row("lane", "Δ cut");
       const amounts = indices.map((i) => readouts.segments[`${video.id}:${i}`]?.change?.amount ?? 0);
       const peak = Math.max(...amounts) || 1;
       for (const amount of amounts) {
         const cell = document.createElement("span");
         cell.className = "lane-cell change";
-        // Squared, so only the real cuts stand out
-        cell.style.opacity = Math.max(0.04, (amount / peak) ** 2).toFixed(2);
+        cell.style.opacity = Math.max(0.05, (amount / peak) ** 2).toFixed(2);
         changeRow.append(cell);
       }
       strip.append(changeRow);
-      // The concepts that vary most within this video are the interesting lanes
+
       const start = offsetOf(manifest, video.id);
       const ranked = lanes.concepts
         .map((c) => {
@@ -125,21 +254,27 @@ export function createExplorer(manifest, state) {
         for (const v of values) {
           const cell = document.createElement("span");
           cell.className = "lane-cell";
-          cell.style.opacity = Math.max(0.04, Math.min(1, (v + 0.5) / 3)).toFixed(2);
+          cell.style.opacity = Math.max(0.05, Math.min(1, (v + 0.5) / 3)).toFixed(2);
           r.append(cell);
         }
         strip.append(r);
       }
     }
+
     strip.querySelectorAll(".frame-btn").forEach((b) => {
       const on = Number(b.dataset.index) === state.index;
-      b.setAttribute("aria-selected", on);
+      b.setAttribute("aria-selected", String(on));
       b.tabIndex = on ? 0 : -1;
     });
+
     const current = strip.querySelector(`.frame-btn[data-index="${state.index}"]`);
     if (current) {
       const target = current.offsetLeft - strip.offsetLeft - strip.clientWidth / 2 + current.clientWidth / 2;
-      strip.scrollTo({ left: Math.max(0, target), behavior: "smooth" });
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      strip.scrollTo({ left: Math.max(0, target), behavior: instant || reduced ? "instant" : "smooth" });
+      if (instant && document.activeElement?.classList.contains("frame-btn")) {
+        current.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -149,66 +284,175 @@ export function createExplorer(manifest, state) {
     const l = document.createElement("span");
     l.className = `strip-label ${kind}`;
     l.textContent = label;
+    l.title = label;
     labels.append(l);
     return r;
   }
 
-  async function renderReadout() {
-    const key = `${state.video}:${state.index}`;
-    $("moment-sprite").style.backgroundImage = `url(${spriteUrl(key)})`;
-    $("moment-time").textContent = formatTime(timeOf(manifest, key));
-    $("moment-yt").href = youtubeUrl(manifest, key);
-
-    tabs.querySelectorAll(".video-tab").forEach((t) => t.setAttribute("aria-selected", t.dataset.video === state.video));
-    modelPicker.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.model === state.model));
-    const best = manifest.models.find((m) => m.id === state.model)?.bestLens;
-    $("lens-picker").querySelectorAll("button").forEach((b) => {
-      b.setAttribute("aria-pressed", b.dataset.lens === state.lens);
-      b.classList.toggle("best", b.dataset.lens === best);
-      b.title = b.dataset.lens === best ? "Most faithful for this model" : "";
-    });
-    tierPicker.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tier === state.tier));
-
-    const data = (await loadReadouts(state.model, state.tier)).segments[key];
-    let words;
-    let note = LENS_NOTES[state.lens];
-    if (state.lens === "sparse") {
-      words = data.sparse.terms;
-      note += ` Together they reproduce ${Math.round(data.sparse.fit * 100)}% of the vector's direction.`;
-    } else {
-      words = data[state.lens];
-    }
-    $("lens-note").textContent = note;
-    const change = data.change;
-    $("change").innerHTML = change && !change.appeared.length
-      ? `<b>Since ${formatTime(timeOf(manifest, key) - manifest.segmentSeconds)}</b>no change`
-      : change
-      ? `<b>Since ${formatTime(timeOf(manifest, key) - manifest.segmentSeconds)}</b>` +
-        change.appeared.slice(0, 3).map((w) => `<span class="plus">+${w}</span>`).join(" ") + " &nbsp; " +
-        change.faded.slice(0, 3).map((w) => `<span class="minus">−${w}</span>`).join(" ")
-      : "";
-    drawBubbles(bubbles, words, { count: state.lens === "sparse" ? 6 : 14, compact: matchMedia("(max-width: 640px)").matches });
-    list.innerHTML = words
-      .slice(0, 12)
-      .map(([p, s]) => `<li><span>${p}</span><span class="score">${s.toFixed(3)}</span></li>`)
-      .join("");
+  function extractWords(segData, lens) {
+    if (!segData) return { words: [], fit: null };
+    if (lens === "sparse") return { words: segData.sparse?.terms ?? [], fit: segData.sparse?.fit ?? null };
+    return { words: segData[lens] ?? [], fit: null };
   }
 
-  async function set(patch) {
+  function renderPhraseRows(words, count = 12, { instant = false } = {}) {
+    const top = words.slice(0, count);
+    if (!top.length) return `<p class="hint">No phrases exported for this clip at this vocabulary size.</p>`;
+    // Honest bars: drawn from 0 and scaled to this list's #1 score, so 0.683 vs 0.693 reads as
+    // 99% vs 100%, never as a 10× gap. Negative scores draw no bar.
+    const best = Math.max(...top.map(([, s]) => s));
+    return `<ol class="phrase-table${instant ? " is-instant" : ""}">
+      ${top
+        .map(([phrase, score], idx) => {
+          const ratio = best > 0 ? Math.max(0, Math.min(1, score / best)) : 0;
+          const hub = isKnownHub(phrase);
+          return `<li class="phrase-row${idx < 3 ? " is-top" : ""}">
+            <span class="phrase-rank">#${idx + 1}</span>
+            <span class="phrase-text">${esc(phrase)}${hub ? '<span class="hub-tag" title="Hub: lands near many unrelated clips">hub</span>' : ""}</span>
+            <span class="phrase-bar" title="${Math.round(ratio * 100)}% of the #1 score"><span style="transform:scaleX(${ratio.toFixed(3)})"></span></span>
+            <span class="phrase-score">${formatScore(score)}</span>
+          </li>`;
+        })
+        .join("")}
+    </ol>`;
+  }
+
+  async function renderReadout({ instant = false } = {}) {
+    const key = `${state.video}:${state.index}`;
+    const video = manifest.videos.find((v) => v.id === state.video);
+    const indices = visibleIndices(manifest, state.video);
+    const pos = indices.indexOf(state.index);
+
+    if (playingClipKey && playingClipKey !== key) {
+      stopInlinePlayer();
+    }
+
+    spriteEl.style.backgroundImage = `url(${spriteUrl(key)})`;
+    const clipStart = timeOf(manifest, key);
+    const clipEnd = clipStart + manifest.segmentSeconds;
+    const ytStart = youtubeSeconds(manifest, key);
+    const offsetNote = video.offset ? ` · YT ${formatTime(ytStart)}` : "";
+    $("moment-time").textContent = `${formatTime(clipStart)}–${formatTime(clipEnd)}${offsetNote}`;
+    $("moment-yt").href = youtubeUrl(manifest, key);
+    $("moment-yt").title = `Open YouTube at ${formatTime(ytStart)}`;
+
+    prevBtn.disabled = pos <= 0;
+    nextBtn.disabled = pos < 0 || pos >= indices.length - 1;
+
+    tabs.querySelectorAll(".video-tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.video === state.video)));
+    modelPicker.querySelectorAll("button").forEach((b) =>
+      b.setAttribute("aria-pressed", String(!state.compare && b.dataset.model === state.model)),
+    );
+    compareToggle.setAttribute("aria-pressed", String(Boolean(state.compare)));
+    compareToggle.textContent = state.compare ? "Single-model view" : "Compare all 3 models";
+
+    const activeModelMeta = manifest.models.find((m) => m.id === state.model) || manifest.models[0];
+    const best = activeModelMeta.bestLens;
+    $("lens-picker").querySelectorAll("button").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.lens === state.lens));
+      b.classList.toggle("best", !state.compare && b.dataset.lens === best);
+      b.title = b.dataset.lens === best ? `Highest visible precision for ${activeModelMeta.label}` : "";
+    });
+    tierPicker.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tier === state.tier)));
+
+    const tierMeta = manifest.tiers.find((t) => t.id === state.tier);
+    const tierCount = tierMeta ? tierMeta.size.toLocaleString() : state.tier;
+
+    const primaryData = (await loadReadouts(state.model, state.tier)).segments[key];
+    const { words, fit } = extractWords(primaryData, state.lens);
+    let note = LENS_NOTES[state.lens];
+    if (state.lens === "sparse" && fit !== null && !state.compare) {
+      note += ` Reconstructs ${Math.round(fit * 100)}% of this clip vector's direction.`;
+    }
+    $("lens-note").textContent = note;
+
+    // Vector delta since the previous clip, always named after the model it belongs to
+    const prevKey = `${state.video}:${state.index - 1}`;
+    const prevPublic = isAvailable(manifest, prevKey);
+    const change = prevPublic ? primaryData?.change : null;
+    const prevTime = formatTime(clipStart - manifest.segmentSeconds);
+    const deltaOwner = esc(SHORT_MODELS[state.model] || activeModelMeta.label);
+    if (!change) {
+      const why =
+        state.index === 0
+          ? "First clip of this video, nothing to subtract"
+          : !prevPublic
+            ? `The ${prevTime} clip is withheld from the public demo, so no delta is shown`
+            : "No delta exported for this clip";
+      $("change").innerHTML = `<span class="change-label">${deltaOwner} Δ</span><span class="change-none">${why}</span>`;
+    } else if (!change.appeared.length && !change.faded.length) {
+      $("change").innerHTML = `<span class="change-label">${deltaOwner} Δ since ${prevTime} · ${change.amount.toFixed(3)}</span><span class="change-none">No phrase entered or left the top list</span>`;
+    } else {
+      $("change").innerHTML =
+        `<span class="change-label">${deltaOwner} Δ since ${prevTime} · ${change.amount.toFixed(3)}</span>` +
+        `<span class="change-pills">` +
+        change.appeared.slice(0, 3).map((w) => `<span class="delta-pill plus">+${esc(w)}</span>`).join("") +
+        change.faded.slice(0, 3).map((w) => `<span class="delta-pill minus">−${esc(w)}</span>`).join("") +
+        `</span>`;
+    }
+
+    if (!state.compare) {
+      $("readout-summary").innerHTML =
+        `<b>${esc(activeModelMeta.label)}</b> <span class="sep">·</span> ${esc(LENS_TITLES[state.lens])} <span class="sep">·</span> ${tierCount} phrases`;
+      phraseView.classList.remove("is-compare");
+      phraseView.innerHTML = renderPhraseRows(words, state.lens === "sparse" ? 6 : 12, { instant }) + (words.length ? BAR_NOTE : "");
+    } else {
+      $("readout-summary").innerHTML =
+        `<b>All 3 encoders side by side</b> <span class="sep">·</span> ${esc(LENS_TITLES[state.lens])} <span class="sep">·</span> ${tierCount} phrases`;
+      const allReadouts = await Promise.all(
+        manifest.models.map(async (m) => ({
+          meta: m,
+          seg: (await loadReadouts(m.id, state.tier)).segments[key],
+        })),
+      );
+      phraseView.classList.add("is-compare");
+      phraseView.innerHTML = `<div class="compare-grid">
+        ${allReadouts
+          .map(({ meta, seg }) => {
+            const extracted = extractWords(seg, state.lens);
+            const isBestLens = meta.bestLens === state.lens;
+            const altLens = meta.bestLens;
+            return `<div class="compare-col${meta.id === state.model ? " is-primary" : ""}">
+              <div class="compare-col-head">
+                <button type="button" class="compare-focus-btn" data-focus-model="${esc(meta.id)}" title="Focus ${esc(meta.label)}">
+                  <b>${esc(SHORT_MODELS[meta.id] || meta.label)}</b>
+                  <span>${meta.dim}-d · ${esc(meta.kind)}</span>
+                </button>
+                <span class="compare-lens-tag${isBestLens ? " good" : " warn"}">
+                  ${isBestLens ? `best: ${LENS_TITLES[state.lens].toLowerCase()}` : `best: ${LENS_TITLES[altLens].toLowerCase()}`}
+                </span>
+              </div>
+              ${renderPhraseRows(extracted.words, state.lens === "sparse" ? 6 : 8, { instant })}
+            </div>`;
+          })
+          .join("")}
+      </div>${BAR_NOTE}`;
+      phraseView.querySelectorAll("[data-focus-model]").forEach((btn) => {
+        btn.addEventListener("click", () => set({ model: btn.dataset.focusModel, compare: false }));
+      });
+    }
+  }
+
+  let renderToken = 0;
+
+  async function set(patch, options = {}) {
+    const token = ++renderToken;
     Object.assign(state, patch);
     const indices = visibleIndices(manifest, state.video);
     if (!indices.includes(state.index)) {
-      state.index = indices.reduce((best, i) => Math.abs(i - state.index) < Math.abs(best - state.index) ? i : best);
+      state.index = indices.reduce((best, i) =>
+        Math.abs(i - state.index) < Math.abs(best - state.index) ? i : best,
+      );
     }
-    await Promise.all([renderStrip(), renderReadout()]);
-    listeners.forEach((fn) => fn(state));
+    await Promise.all([renderStrip(options), renderReadout(options)]);
+    if (token !== renderToken) return;
+    listeners.forEach((fn) => fn(state, options));
   }
 
-  new ResizeObserver(() => renderReadout()).observe(bubbles);
-  return { set, onChange: (fn) => listeners.add(fn) };
+  return { set, onChange: (fn) => listeners.add(fn), stopInlinePlayer };
 }
 
-function offsetOf(manifest, videoId) {
+export function offsetOf(manifest, videoId) {
   let offset = 0;
   for (const v of manifest.videos) {
     if (v.id === videoId) return offset;
@@ -216,5 +460,3 @@ function offsetOf(manifest, videoId) {
   }
   return offset;
 }
-
-export { offsetOf };

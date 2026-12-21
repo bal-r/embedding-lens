@@ -1,129 +1,98 @@
 # embedding-lens
 
-## [Open live demo ↗](https://embedding-lens.balta-tech.com/)
+## [Open live workbench ↗](https://embedding-lens.balta-tech.com/)
 
-Scrub through video, inspect the phrases and compare the models. No sign-up required.
+Inspect 289 five-second video clips across three video-text encoders and a cross-modal reranker. No account required.
 
-[Research notes](docs/research.md) · [Reproduce the experiments](#run-it) · [Balta Tech](https://balta-tech.com)
+[Prior work & references](docs/research.md) · [Reproduce locally](#run-it) · [Balta Tech](https://balta-tech.com/en/)
 
-**embedding-lens** reads video embeddings back out as words. Six videos are cut into 291
-five-second moments; each moment is embedded into a space shared with text, and the phrases that
-land closest to it show what the model picked up. The site lets you scrub through the videos,
-search them with text, and play against the model.
+**embedding-lens** cuts six camera and simulator videos into 291 five-second clips, embeds every clip into three shared video-text vector spaces alongside up to 118,979 English nouns and phrases, and checks the nearest phrases against the actual frames.
 
-The public demo includes 289 moments. Two moments have been withdrawn from its media,
-read-outs and game; their original IDs are reserved so the recorded study remains reproducible.
+The public workbench ships 289 clips (`zugspitze:40` and `zugspitze:45` are withheld from public media, readouts, search results, and game pools while preserving original corpus indices).
 
-[![The working explorer with fixed timeline labels, video frames and ranked phrases](docs/screenshots/explorer.jpg)](https://embedding-lens.balta-tech.com/#explore)
+[![The embedding-lens workbench comparing ranked phrases, cosine bars, and concept lanes](docs/screenshots/explorer.jpg)](https://embedding-lens.balta-tech.com/#explore)
 
-*The running demo at Zugspitze 4:10, using Qwen3-VL-Embedding 2B and 23k phrases.
-Bubble positions are a packed layout, not a projection of semantic distance.*
+*Workbench at Zugspitze 4:10 (`Qwen3-VL-Embedding 2B`, raw cosine, 22,985 phrases), showing cosine bars drawn from 0 and scaled to the #1 phrase, the Qwen3-VL delta since 4:05, and timeline concept lanes.*
 
-## The research question
+## Key measured findings
 
-Can words retrieve the right video moment while describing it poorly? In this small experiment,
-they can. Across 36 model, vocabulary and read-out configurations, round-trip recall@5 and
-AI-judged phrase correctness have a rank correlation of about **−0.60**
-([results](web/public/data/results/agreement.json), [calculation](experiments/agreement.py)).
-The correctness evaluation covers **12 moments from six videos**, with one AI annotator;
-the configurations share those moments. This is an exploratory result, not a general benchmark.
+- **Retrieval recall and visible precision correlate negatively (`Spearman r = −0.60`)** across 36 `(model, readout, vocabulary)` configurations ([`agreement.json`](web/public/data/results/agreement.json), [`experiments/agreement.py`](experiments/agreement.py)). Anti-hub corrections (z-score, CSLS, sparse decomposition) surface rare compound nouns that uniquely identify a clip vector while misdescribing what is on screen.
+- **Modality-cone crowding breaks raw cosine on EmbeddingGemma 2**: mean cross-modal cosine is `0.56` (vs. `0.31` on Qwen3-VL 2B and `0.04` on SigLIP 2), causing three-letter hubs (`net`, `mew`, `emu`, `bug`) to top unrelated clips until modality means are subtracted.
+- **119k WordNet noun dilution & cross-modal reranker rescue**: scaling SigLIP 2 from 4,585 RAM++ tags to 118,979 WordNet nouns drops visible precision@5 from `77%` to `48%`. Re-sorting the top 50 candidates jointly with `Qwen3-VL-Reranker 2B` (`3.2–5.3 s/clip` on an M3 Pro) lifts SigLIP 2 to `95%`, Qwen3-VL 2B (`23k`) from `80%` to `93%`, and EmbeddingGemma 2 (`23k`, centred) from `55%` to `88%`.
+- **Near time-blindness**: reversing frame order leaves Qwen3-VL 2B (`0.982` cosine) and EmbeddingGemma 2 (`0.981`) nearly unchanged (`1.000` on frame-averaged SigLIP 2).
 
-[![The running reranker: the selected video moment beside phrases moving from embedding rank to reranked order](docs/screenshots/reranking.jpg)](https://embedding-lens.balta-tech.com/#rerank)
+[![Top-50 cross-modal reranking with Qwen3-VL-Reranker 2B](docs/screenshots/reranking.jpg)](https://embedding-lens.balta-tech.com/?v=zugspitze&i=88&m=siglip2&l=raw&w=large#rerank)
 
-*The reranker reads the original video together with each candidate phrase. It adds fresh
-evidence rather than explaining the embedding alone.*
+*`Qwen3-VL-Reranker 2B` re-sorting SigLIP 2's top 50 out of 118,979 WordNet nouns at Zugspitze 7:20.*
 
-See the [research notes and prior work](docs/research.md), inspect the
-[phrase judgements](experiments/judgements.json), or explore
-[Balta Tech's data and AI work](https://balta-tech.com/en/solutions/data-ai/).
+### Setup & evaluation scope
 
-## How it works
+- **Corpus:** 6 own videos (3 camera, 3 game-engine), 291 five-second clips (`289` public).
+- **Models & frame sampling:**
+  - [Qwen3-VL-Embedding 2B](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B) — `2048-d`, 10 ordered frames per clip (`2 fps`).
+  - [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) — `768-d`, MP4 clip sampled internally at `1 fps` (5 frames per clip).
+  - [SigLIP 2 base](https://huggingface.co/google/siglip2-base-patch16-256) — `768-d`, mean of 10 frame vectors (`2 fps`).
+  - [Qwen3-VL-Reranker 2B](https://huggingface.co/Qwen/Qwen3-VL-Reranker-2B) — joint video-phrase re-sort over top-50 candidates ([`lens/rerank.py`](lens/rerank.py)).
+- **Vocabularies:** `4,585` RAM++ tags (`small`), `22,985` ImageNet-21k + Places365 + Kinetics-400 phrases (`medium`), `118,979` WordNet 3.0 nouns (`large`).
+- **Judgements & hardware:** Visible precision@5 scored across 12 stratified clips (`60` top-5 slots per configuration) by one AI annotator ([`experiments/judgements.json`](experiments/judgements.json)). Indexing throughput timed on an Apple M3 Pro (`18 GB`).
 
-```
-video ─▶ frames (2 fps) ─▶ 5 s segments ─▶ segment vector ┐
-                                                          ├─▶ similarity ─▶ correction ─▶ words
-vocabulary (4.6k / 23k / 119k phrases) ─▶ text vectors ───┘
-```
+See [prior work & references](docs/research.md) and [Balta Tech's applied AI engineering](https://balta-tech.com/en/solutions/data-ai/).
 
-| Model | Video input | Vector |
-| --- | --- | --- |
-| [Qwen3-VL-Embedding 2B](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B) | frames as a sequence | 2048 |
-| [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) | mp4 clip | 768 |
-| [SigLIP 2 base](https://huggingface.co/google/siglip2-base-patch16-256) | frames averaged (baseline) | 768 |
+## Shareable deep links
 
-Read-outs: **raw** cosine, **centred** (each modality's mean removed, closing the modality gap), a
-**sparse** non-negative decomposition, and a **change** read-out of the difference between two
-consecutive moments. Hub corrections (CSLS, priors, z-scores, null videos) are implemented and
-measured too. A second stage, [Qwen3-VL-Reranker 2B](https://huggingface.co/Qwen/Qwen3-VL-Reranker-2B),
-reads the video together with each of the top 50 phrases and re-sorts them
-([`lens/rerank.py`](lens/rerank.py); `uv run python -m lens.rerank qwen3vl:medium` exports it for the
-site). Which read-out to trust depends on the model; the [experiments](experiments/)
-decide it, partly by judging read-outs against the frames
-([`judgements.json`](experiments/judgements.json)).
+Every workbench state syncs to URL query parameters:
 
-## Repository
+- `v`: `zugspitze` | `wetterstein` | `kart` | `f16` | `assetto` | `trex`
+- `i`: 5-second clip index (`0..90`)
+- `m`: `qwen3vl` | `gemma2` | `siglip2`
+- `l`: `raw` | `centered` | `sparse`
+- `w`: `small` (`4.6k`) | `medium` (`23k`) | `large` (`119k`)
+- `c`: `1` (side-by-side 3-model comparison)
+- `q`: reverse-search query string
+
+## Repository layout
 
 ```
-lens/          pipeline: videos, vocabularies, models, index, read-out, export, API
-experiments/   mini experiments behind every default; results land in data/results/
-web/           the site (Vite, plain JS, d3); web/public/data is generated by lens.export
-docs/          research notes and screenshots from the running demo
+lens/          pipeline: videos, vocabularies, models, index, readout, rerank, export, FastAPI server
+experiments/   reproducible experiments writing JSON logs to data/results/
+web/           static Vite frontend; web/public/data and web/public/media are generated by lens.export
+docs/          prior-work notes and workbench screenshots
 ```
 
 ## Run it
 
-Requires [uv](https://docs.astral.sh/uv/), Node 22+ and ffmpeg. About 7 GB of models and 1.5 hours of
-embedding on an Apple M3 Pro.
+Requires [uv](https://docs.astral.sh/uv/), Node 22+, and ffmpeg. Full local indexing downloads ~7 GB of weights and takes ~1.5 hours on an Apple M3 Pro:
 
 ```bash
 uv sync
-uv run python -m lens.videos all                    # download videos, extract frames
-uv run python -m lens.index siglip2 gemma2 qwen3vl  # embed segments and vocabularies
-uv run python -m lens.export                        # write web/public/data
+uv run python -m lens.videos all                    # download source videos, extract 2 fps frames
+uv run python -m lens.index siglip2 gemma2 qwen3vl  # embed clips and vocabularies
+uv run python -m lens.export                        # write web/public/data and web/public/media
 npm install && npm run dev                          # http://localhost:5173
 ```
 
-Live features (free-text search, scoring any word in the game) need the API. The deployed site calls
-`https://embedding-lens-api.balta-tech.com`; `npm run dev` proxies `/api` to `localhost:8000`:
+Free-text search and scoring out-of-vocabulary guesses in Beat the Vector use the FastAPI backend (`https://embedding-lens-api.balta-tech.com` in production, proxied from `/api` to `127.0.0.1:8000` during `npm run dev`):
 
 ```bash
 uv run uvicorn lens.api:app --port 8000
 ```
 
-To point the deployed site at your own backend, set `localStorage["embedding-lens:api"]` (for example
-to `http://localhost:8000`) and reload.
+To point a browser tab at a custom API server, run `localStorage.setItem("embedding-lens:api", "http://localhost:8000")` in DevTools and reload.
 
-Search examples include **road**, **sky**, **racing** and **outdoors**, which match several
-videos. “Across videos” shows each video's best match at least one standard deviation above the
-corpus mean; “Top moments” keeps the overall ranking. These scores are not probabilities.
+Run tests and checks:
 
-Experiments: `scripts/run_experiments.sh` (all, several hours) or
-`scripts/run_experiments.sh geometry sim_real` (some). Tests: `uv run pytest`.
-Frontend data and ranking checks: `npm test`. Editorial drafts in `articles/` stay local and are
-ignored by Git; articles can link readers directly to this repository or the demo.
+```bash
+npm test
+npm run build
+uv run pytest
+```
 
 ## Deploy
 
-Static build served by the `embedding-lens` Cloudflare Worker; the API runs separately behind `embedding-lens-api.balta-tech.com` ([`wrangler.jsonc`](wrangler.jsonc)).
-Pull requests run frontend tests, a production build and Python unit tests in
-[`deploy.yml`](.github/workflows/deploy.yml). Pushes to `main` deploy with `wrangler deploy` after
-those checks pass. Requires the repository secret `CLOUDFLARE_API_TOKEN`. The generated site data
-in `web/public/data` and `web/public/media` is committed, so CI does not need the models.
+Static assets are built into `web/dist` and served by Cloudflare Workers ([`wrangler.jsonc`](wrangler.jsonc), [`deploy.yml`](.github/workflows/deploy.yml)). Generated JSON, rank tables, and WebP frame sprites in `web/public/` are committed so CI runs without model weights.
 
-## Credits
+## Credits & license
 
-Videos from [@rbalazs](https://www.youtube.com/@rbalazs), downloaded locally and never committed.
-Vocabularies from [RAM++](https://github.com/xinyu1205/recognize-anything), ImageNet-21k via
-[timm](https://github.com/huggingface/pytorch-image-models), [Places365](https://github.com/CSAILVision/places365),
-[Kinetics](https://github.com/deepmind/kinetics-i3d) and [WordNet](https://wordnet.princeton.edu/).
-Built by [Balta Tech](https://balta-tech.com).
+Videos from [@rbalazs](https://www.youtube.com/@rbalazs). Vocabularies derived from [RAM++](https://github.com/xinyu1205/recognize-anything), ImageNet-21k via [timm](https://github.com/huggingface/pytorch-image-models), [Places365](https://github.com/CSAILVision/places365), [Kinetics](https://github.com/deepmind/kinetics-i3d), and [WordNet 3.0](https://wordnet.princeton.edu/). Built by [Balta Tech](https://balta-tech.com/en/).
 
-## License and contributions
-
-Original source code is available under the [MIT license](LICENSE). Model weights, source videos,
-video frames and third-party vocabulary material retain their respective terms; see
-[third-party materials](THIRD_PARTY.md) before redistributing them.
-
-For a bug report, a reproduction question or a proposed experiment, see
-[contributing](CONTRIBUTING.md). Report sensitive security issues through
-[private vulnerability reporting](SECURITY.md).
+Source code is licensed under [MIT](LICENSE). Model weights, source videos, frames, and third-party vocabulary lists retain their upstream licenses; see [THIRD_PARTY.md](THIRD_PARTY.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md).
