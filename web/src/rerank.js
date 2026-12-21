@@ -1,6 +1,6 @@
 // Rerank: connected second-stage view inside the Workbench. Draws the top-8 slope movement
 // from embedding readout to Qwen3-VL-Reranker 2B (top-50 re-sort) with exact rank delta badges.
-import { backend, formatScore, formatTime, liveRerank, loadReadouts, loadRerank, shortTitle, spriteUrl, timeOf, youtubeSeconds } from "./data.js";
+import { backend, formatScore, formatTime, liveRerank, loadReadouts, loadRerank, shortTitle, timeOf, youtubeSeconds } from "./data.js";
 import { esc } from "./explorer.js";
 import { busy, waiting } from "./wait.js";
 
@@ -26,12 +26,9 @@ export function createRerank(manifest, state, explorer) {
     const lens = model.bestLens;
     const tierLabel = state.tier === "large" ? "118,979 nouns" : state.tier === "medium" ? "22,985 phrases" : "4,585 tags";
 
-    document.getElementById("rerank-sprite").style.backgroundImage = `url(${spriteUrl(key)})`;
     const clipTime = formatTime(timeOf(manifest, key));
     const ytNote = video?.offset ? ` (YT ${formatTime(youtubeSeconds(manifest, key))})` : "";
-    meta.innerHTML =
-      `<b>${esc(shortTitle(video))} · ${clipTime}${ytNote}</b>` +
-      `<span>First stage: ${esc(model.label)} (${lens === "centered" ? "mean-centred" : "raw"}) · ${tierLabel}</span>`;
+    meta.textContent = `First stage: ${model.label} (${lens === "centered" ? "mean-centred" : "raw"}) · ${tierLabel} · ${shortTitle(video)} ${clipTime}${ytNote}`;
 
     const [readouts, reranked] = await Promise.all([
       loadReadouts(state.model, state.tier),

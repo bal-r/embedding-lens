@@ -1,5 +1,6 @@
 import "./styles.css";
 import { initAnalytics } from "./analytics.js";
+import { createTabs, initCopyMode } from "./copy-mode.js";
 import { backend, detectBackend, loadManifest } from "./data.js";
 import { createExplorer } from "./explorer.js";
 import { createGame } from "./game.js";
@@ -27,7 +28,7 @@ function statusPill() {
   const help = document.getElementById("backend-help");
   const update = (live) => {
     pill.classList.toggle("live", live);
-    pill.querySelector(".status-text").textContent = live ? "Live models" : "Static snapshot";
+    pill.querySelector(".status-text").textContent = live ? "Live" : "Static";
   };
   backend.listeners.add(update);
   pill.addEventListener("click", () => {
@@ -54,6 +55,7 @@ async function main() {
   // 1. Fire cookieless $pageview FIRST before any history.replaceState touches location.search
   initAnalytics();
 
+  const copyMode = initCopyMode();
   const manifest = await loadManifest();
   stats(manifest);
   statusPill();
@@ -62,8 +64,22 @@ async function main() {
   const { state, hasPlayParams, hasQueryParam } = parseUrlState(location.search, manifest);
 
   const explorer = createExplorer(manifest, state);
-  const plays = createPlays(manifest, state, explorer);
   const rerank = createRerank(manifest, state, explorer);
+
+  const tabs = createTabs({
+    hasPlayParams,
+    hasQueryParam,
+    onLeaveExplore: () => explorer.stopInlinePlayer(),
+    onEnterExplore: () => {
+      rerank.render();
+    },
+  });
+
+  const openWorkbench = (anchor) => {
+    tabs.activateTab("explore", { subAnchor: anchor === "#rerank" ? "#rerank" : null });
+  };
+
+  const plays = createPlays(manifest, state, explorer, openWorkbench);
 
   let readyForUrlSync = false;
   const syncUrl = () => {
@@ -80,14 +96,20 @@ async function main() {
   plays.sync();
   await rerank.render();
 
-  const search = createSearch(manifest, state, explorer, () => syncUrl());
-  createGame(manifest, explorer);
-  createLab(manifest);
+  const search = createSearch(manifest, state, explorer, () => syncUrl(), openWorkbench);
+  createGame(manifest, explorer, openWorkbench);
+  const lab = await createLab(manifest);
+
+  copyMode.onChange((mode) => {
+    plays.syncCopy(mode);
+    explorer.refreshCopy(mode);
+    lab.syncCopy(mode);
+  });
 
   let searchModel = state.model;
   explorer.onChange(() => {
     plays.sync();
-    rerank.render();
+    if (tabs.getActiveTab() === "explore") rerank.render();
     syncUrl();
     if (searchModel !== state.model) {
       searchModel = state.model;
@@ -95,14 +117,9 @@ async function main() {
     }
   });
 
-  // Enable URL sync for all subsequent interactions (and normalize incoming play params if any)
   readyForUrlSync = true;
   if (hasPlayParams || hasQueryParam) {
     syncUrl();
-    if (!location.hash) {
-      const target = hasQueryParam && !hasPlayParams ? document.getElementById("search") : document.getElementById("explore");
-      target?.scrollIntoView({ behavior: "instant" });
-    }
   }
 
   detectBackend();
