@@ -77,7 +77,8 @@ export function serializeUrlState(state, currentSearch = "") {
     const val = cleanParamValue(incoming.get(key));
     if (val !== undefined) next.set(key, val);
   }
-  if (incoming.get("mode")?.toLowerCase() === "jargon") next.set("mode", "jargon");
+  const rawMode = incoming.get("mode")?.toLowerCase();
+  if (rawMode === "technical" || rawMode === "jargon") next.set("mode", "technical");
 
   next.set("v", state.video);
   next.set("i", String(state.index));

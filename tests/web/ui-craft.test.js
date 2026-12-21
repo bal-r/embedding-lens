@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { LAB_SUBTITLE } from "../../web/src/copy-mode.js";
+import { SITE_COPY } from "../../web/src/copy-mode.js";
 import { PLAYS } from "../../web/src/plays.js";
 import { isAvailable } from "../../web/src/segments.js";
 
@@ -75,7 +75,7 @@ test("CSS gates every :hover inside @media (hover: hover) and (pointer: fine) an
   assert.match(css, /env\(safe-area-inset-top/);
 });
 
-test("all 5 sections stay visible on one page, toggle lives only inside #lab, and disclaimers stay out", () => {
+test("all 5 sections stay visible, default copy is jargon-free, bottom switcher controls the whole site, and disclaimers stay out", () => {
   for (const id of ["findings", "explore", "search", "game", "lab"]) {
     assert.doesNotMatch(
       html,
@@ -84,20 +84,41 @@ test("all 5 sections stay visible on one page, toggle lives only inside #lab, an
     );
   }
   const headerBlock = html.match(/<header[\s\S]*?<\/header>/)?.[0] || "";
-  assert.doesNotMatch(headerBlock, /data-mode-btn|mode-toggle/, "mode toggle must not live in header");
   const labBlock = html.match(/<section id="lab"[\s\S]*?<\/section>/)?.[0] || "";
-  assert.match(labBlock, /id="lab-mode-toggle"/);
-  assert.match(labBlock, /data-mode-btn="readable"/);
-  assert.match(labBlock, /data-mode-btn="jargon"/);
+  const footerBlock = html.match(/<footer[\s\S]*?<\/footer>/)?.[0] || "";
 
-  assert.ok(LAB_SUBTITLE.readable.trim().length > 20);
-  assert.ok(LAB_SUBTITLE.jargon.trim().length > 20);
-  assert.notEqual(LAB_SUBTITLE.readable, LAB_SUBTITLE.jargon);
+  assert.doesNotMatch(headerBlock, /data-mode-btn|mode-toggle/, "mode toggle must not live in header");
+  assert.doesNotMatch(labBlock, /data-mode-btn|mode-toggle/, "mode toggle must live in footer, not #lab header");
+  assert.match(footerBlock, /id="site-mode-toggle"/);
+  assert.match(footerBlock, /data-mode-btn="plain"/);
+  assert.match(footerBlock, /data-mode-btn="technical"/);
 
-  const labMatches = [...labCards.matchAll(/takeaway:\s*\{[\s\S]*?readable:\s*["`]([\s\S]*?)["`][\s\S]*?jargon:\s*["`]([\s\S]*?)["`]/g)];
-  assert.equal(labMatches.length, 11, "expected all 11 #lab cards to have readable + jargon takeaways");
-  for (const m of labMatches) {
-    assert.notEqual(m[1], m[2], "readable and jargon takeaways must differ");
+  const plainJargonBan = /\b(cosine|mean-centr|CSLS|ROC AUC|Spearman|bi-encoder|cross-encoder|z-score|WordNet)\b/i;
+
+  for (const [key, entry] of Object.entries(SITE_COPY)) {
+    assert.ok(entry.plain?.trim().length > 0, `SITE_COPY.${key}: missing plain`);
+    assert.ok(entry.technical?.trim().length > 0, `SITE_COPY.${key}: missing technical`);
+    assert.notEqual(entry.plain, entry.technical, `SITE_COPY.${key}: plain and technical must differ`);
+    assert.doesNotMatch(entry.plain, plainJargonBan, `SITE_COPY.${key}.plain contains jargon`);
+  }
+
+  for (const play of PLAYS) {
+    assert.ok(play.plain && play.technical, `${play.id}: missing plain/technical`);
+    assert.notEqual(play.plain.summary, play.technical.summary, `${play.id}: plain and technical summary must differ`);
+    assert.doesNotMatch(
+      `${play.plain.metric} ${play.plain.title} ${play.plain.summary} ${play.plain.cta}`,
+      plainJargonBan,
+      `PLAYS.${play.id}.plain contains jargon`,
+    );
+  }
+
+  const labTitleMatches = [...labCards.matchAll(/title:\s*\{[\s\S]*?plain:\s*["`]([\s\S]*?)["`][\s\S]*?technical:\s*["`]([\s\S]*?)["`]/g)];
+  const labTakeawayMatches = [...labCards.matchAll(/takeaway:\s*\{[\s\S]*?plain:\s*["`]([\s\S]*?)["`][\s\S]*?technical:\s*["`]([\s\S]*?)["`]/g)];
+  assert.equal(labTitleMatches.length, 11, "expected all 11 #lab cards to have plain + technical titles");
+  assert.equal(labTakeawayMatches.length, 11, "expected all 11 #lab cards to have plain + technical takeaways");
+  for (const m of [...labTitleMatches, ...labTakeawayMatches]) {
+    assert.notEqual(m[1], m[2], "plain and technical card copy must differ");
+    assert.doesNotMatch(m[1], plainJargonBan, `lab plain copy contains jargon: ${m[1]}`);
   }
 
   const banned = /withheld from public|one AI annotator|same annotator prompt|at the cost of off-screen|withheld from the public demo/i;

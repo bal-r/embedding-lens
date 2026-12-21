@@ -83,14 +83,14 @@
             <span class="sep" aria-hidden="true">·</span>
             <span>6 videos</span>
             <span class="sep" aria-hidden="true">·</span>
-            <span>3 encoders + reranker</span>
+            <span data-copy="provenance_models">3 models + second-pass reranker</span>
             <span class="sep" aria-hidden="true">·</span>
-            <span><b data-stat="vocab">118,979</b> nouns</span>
+            <span><b data-stat="vocab">118,979</b> <span data-copy="provenance_words">words</span></span>
           </p>
           <h1>What video embeddings actually see</h1>
-          <p class="lede">
-            Six empirical findings from testing Qwen3-VL 2B, EmbeddingGemma 2, and SigLIP 2 across 289
-            five-second clips — pick any card to load that moment below.
+          <p class="lede" data-copy="hero_lede">
+            We cut six real and game videos into five-second clips and checked which English words three AI
+            models match to each moment — pick any card to load that clip below.
           </p>
         </div>
         <div class="findings-grid" id="findings-grid"></div>
@@ -100,8 +100,8 @@
         <div class="section-head workbench-head">
           <div>
             <h2>Clip workbench</h2>
-            <p class="section-sub">
-              Scrub 5-second clips, play the source video inline, or compare all three encoders side by side.
+            <p class="section-sub" data-copy="explore_sub">
+              Scrub 5-second clips, play the video inline, or compare what all three models pick on the same moment.
             </p>
           </div>
           <div class="workbench-tools">
@@ -139,16 +139,16 @@
                 <div class="segmented" id="model-picker" role="group" aria-label="Embedding model"></div>
               </div>
               <div class="control">
-                <span class="control-label">Readout</span>
-                <div class="segmented" id="lens-picker" role="group" aria-label="Vector readout">
-                  <button type="button" data-lens="raw">Raw cosine</button>
-                  <button type="button" data-lens="centered">Mean-centred</button>
-                  <button type="button" data-lens="sparse">Sparse sum</button>
+                <span class="control-label" data-copy="label_readout">Method</span>
+                <div class="segmented" id="lens-picker" role="group" aria-label="Matching method">
+                  <button type="button" data-lens="raw" data-copy="lens_raw">Direct match</button>
+                  <button type="button" data-lens="centered" data-copy="lens_centered">Cleaned match</button>
+                  <button type="button" data-lens="sparse" data-copy="lens_sparse">6 distinct words</button>
                 </div>
               </div>
               <div class="control">
-                <span class="control-label">Vocab</span>
-                <div class="segmented" id="tier-picker" role="group" aria-label="Vocabulary size"></div>
+                <span class="control-label" data-copy="label_vocab">Word list</span>
+                <div class="segmented" id="tier-picker" role="group" aria-label="Word list size"></div>
               </div>
               <p class="lens-note" id="lens-note"></p>
             </div>
@@ -167,10 +167,10 @@
         <div id="rerank" class="rerank-subpanel">
           <div class="rerank-head">
             <div>
-              <h3>Top-50 cross-modal rerank</h3>
-              <p class="section-sub">
-                Qwen3-VL-Reranker 2B reads the 5-second clip jointly with the active encoder's top 50
-                candidates and re-orders them.
+              <h3 data-copy="rerank_title">Second-pass cleanup (top 50)</h3>
+              <p class="section-sub" data-copy="rerank_sub">
+                Fast search models score words from a distance; Qwen3-VL-Reranker 2B watches the 5-second clip
+                alongside the top 50 guesses and promotes what is actually on screen.
               </p>
             </div>
             <p class="rerank-meta" id="rerank-meta"></p>
@@ -194,8 +194,8 @@
         <div class="section-head split-head">
           <div>
             <h2>Text-to-clip search</h2>
-            <p class="section-sub">
-              Rank all 289 clips by z-scored cosine similarity to a query; click any match to load it in the workbench.
+            <p class="section-sub" data-copy="search_sub">
+              Type a scene description to find matching 5-second clips across all six videos; click any match to inspect it above.
             </p>
           </div>
           <div class="segmented" id="search-model-picker" role="group" aria-label="Search model"></div>
@@ -217,7 +217,7 @@
         <div class="chips" id="search-presets"></div>
         <div class="search-toolbar">
           <div class="segmented" id="search-view" role="group" aria-label="Search result grouping">
-            <button type="button" data-view="videos" aria-pressed="true">Best per video (≥ 1σ)</button>
+            <button type="button" data-view="videos" aria-pressed="true" data-copy="search_best_video">Best match per video</button>
             <button type="button" data-view="moments" aria-pressed="false">Top 8 clips overall</button>
           </div>
           <p class="hint" id="search-hint"></p>
@@ -230,9 +230,9 @@
       <section id="game" class="panel">
         <div class="section-head split-head">
           <div>
-            <h2>Beat the vector</h2>
-            <p class="section-sub">
-              Guess up to five words for a random clip to check their exact cosine rank inside the 23k vocabulary.
+            <h2 data-copy="game_title">Beat the model</h2>
+            <p class="section-sub" data-copy="game_sub">
+              Guess up to five words for a random clip to see how high your words land in the model’s 23,000-word list.
             </p>
           </div>
           <div class="segmented" id="game-model-picker" role="group" aria-label="Challenge model"></div>
@@ -241,48 +241,42 @@
       </section>
 
       <section id="lab" class="panel">
-        <div class="section-head split-head">
-          <div>
-            <h2>Measured numbers and setup</h2>
-            <p class="section-sub" id="lab-sub">
-              Practical benchmarks for picking a video search or auto-tagging stack — toggle Jargon for formal metrics.
-            </p>
-          </div>
-          <div class="segmented mode-toggle" id="lab-mode-toggle" role="group" aria-label="Chart explanation style">
-            <button type="button" data-mode-btn="readable" aria-pressed="true" title="Plain, application-focused explanation">Readable</button>
-            <button type="button" data-mode-btn="jargon" aria-pressed="false" title="Concise scientific terminology">Jargon</button>
-          </div>
+        <div class="section-head">
+          <h2>Measured numbers and setup</h2>
+          <p class="section-sub" data-copy="lab_sub">
+            Measured results across all six videos — practical takeaways for picking a video search or auto-tagging setup.
+          </p>
         </div>
         <div class="spec-block" aria-label="Experimental setup">
           <div class="spec-item">
-            <span class="spec-key">Corpus</span>
-            <p>
-              <b>6</b> videos (3 camera, 3 simulator) · <b>291</b> five-second clips (<i>N</i> = 291).
+            <span class="spec-key" data-copy="spec_corpus_key">Videos</span>
+            <p data-copy-html="spec_corpus_html">
+              <b>6</b> videos (3 real camera, 3 game capture) cut into <b>291</b> five-second clips.
             </p>
           </div>
           <div class="spec-item">
             <span class="spec-key">Models</span>
-            <p>
-              <b>Qwen3-VL-Embedding 2B</b> (2048-d, 2 fps, 10 frames) ·
-              <b>EmbeddingGemma 2</b> (768-d, 1 fps, 5 frames) ·
-              <b>SigLIP 2</b> (768-d, 2 fps frame mean) ·
-              <b>Qwen3-VL-Reranker 2B</b> (top-50 cross-encoder).
+            <p data-copy-html="spec_models_html">
+              <b>Qwen3-VL-Embedding 2B</b> (10 frames/clip) ·
+              <b>EmbeddingGemma 2</b> (5 frames/clip) ·
+              <b>SigLIP 2</b> (10-frame average) ·
+              <b>Qwen3-VL-Reranker 2B</b> (re-checks top 50).
             </p>
           </div>
           <div class="spec-item">
-            <span class="spec-key">Vocabularies</span>
-            <p>
-              <b>4,585</b> RAM++ tags ·
-              <b>22,985</b> ImageNet-21k + Places365 + Kinetics-400 ·
-              <b>118,979</b> WordNet 3.0 nouns.
+            <span class="spec-key" data-copy="spec_vocab_key">Word lists</span>
+            <p data-copy-html="spec_vocab_html">
+              <b>4,585</b> common tags ·
+              <b>22,985</b> objects, places, and actions ·
+              <b>118,979</b> English dictionary nouns.
             </p>
           </div>
           <div class="spec-item">
-            <span class="spec-key">Evaluation &amp; hardware</span>
-            <p>
-              Precision@5 across <b>12</b> stratified clips (<b>60</b> top-5 predictions/setup,
+            <span class="spec-key" data-copy="spec_eval_key">Benchmarks &amp; hardware</span>
+            <p data-copy-html="spec_eval_html">
+              Top-5 visual accuracy checked across <b>12</b> clips (<b>60</b> tag slots/setup,
               <a href="https://github.com/bal-r/embedding-lens/blob/main/experiments/judgements.json">judgements.json</a>) ·
-              Apple M3 Pro (18 GB) ·
+              speed measured on Apple M3 Pro (18 GB) ·
               <a href="https://github.com/bal-r/embedding-lens/tree/main/experiments">scripts ↗</a> ·
               <a href="/data/results/agreement.json">agreement.json ↗</a>
             </p>
@@ -298,9 +292,18 @@
         <p>Built by <a href="https://balta-tech.com/en/">Balta Tech</a>. Source videos from <a href="https://www.youtube.com/@rbalazs">@rbalazs</a>.</p>
         <p>Applied multimodal search &amp; engineering: <a href="https://balta-tech.com/en/solutions/data-ai/">balta-tech.com/en/solutions/data-ai/</a></p>
       </div>
-      <div class="footer-links">
-        <a href="https://github.com/bal-r/embedding-lens">GitHub repository (MIT)</a>
-        <a href="https://github.com/bal-r/embedding-lens/blob/main/docs/research.md">Prior work &amp; references</a>
+      <div class="footer-right">
+        <div class="footer-mode">
+          <span class="footer-mode-label">Language</span>
+          <div class="segmented mode-toggle" id="site-mode-toggle" role="group" aria-label="Site language style">
+            <button type="button" data-mode-btn="plain" aria-pressed="true" title="Plain, jargon-free English">Plain</button>
+            <button type="button" data-mode-btn="technical" aria-pressed="false" title="Readable prose with technical terms where useful">Technical</button>
+          </div>
+        </div>
+        <div class="footer-links">
+          <a href="https://github.com/bal-r/embedding-lens">GitHub repository (MIT)</a>
+          <a href="https://github.com/bal-r/embedding-lens/blob/main/docs/research.md">Prior work &amp; references</a>
+        </div>
       </div>
     </footer>
 

@@ -1,6 +1,7 @@
 // Workbench: pick a video, scrub 5-second clips, play the 5s YouTube excerpt inline, inspect
 // ranked phrases with proportional score bars, and compare all 3 encoders side by side.
 import { trackModelCompared, trackVideoClipPlayed } from "./analytics.js";
+import { getCopyMode, pickCopy } from "./copy-mode.js";
 import {
   formatScore,
   formatTime,
@@ -17,12 +18,25 @@ import { isAvailable, visibleIndices } from "./segments.js";
 import { buildCanonicalPlayUrl } from "./url-state.js";
 
 const LENS_NOTES = {
-  raw: "Direct cosine cos(v, t) — highest visible precision on Qwen3-VL 2B (80%) and SigLIP 2 (75%).",
-  centered: "Subtracts mean video and phrase vectors first to remove EmbeddingGemma 2’s hub bias.",
-  sparse: "6 non-overlapping phrases fitted to centred residuals — strong clip recall, noisy tags.",
+  raw: {
+    plain: "Straight word-to-clip match with no extra cleanup. Best out of the box on Qwen3-VL 2B (80%) and SigLIP 2 (75%).",
+    technical: "Direct cosine similarity — highest visible precision@5 on Qwen3-VL 2B (80% at 23k) and SigLIP 2 (75% at 23k).",
+  },
+  centered: {
+    plain: "Subtracts the average clip and average word first so generic filler stops winning. Essential on EmbeddingGemma 2.",
+    technical: "Mean-centred cosine subtracts average video and phrase vectors first to remove EmbeddingGemma 2’s hub bias.",
+  },
+  sparse: {
+    plain: "Picks 6 non-repeating words that fingerprint this clip. Great for finding clips back, noisier for readable tags.",
+    technical: "6-term non-negative matching pursuit on centred residuals — strong clip recall@5, noisier visible tags.",
+  },
 };
 
-const LENS_TITLES = { raw: "Raw cosine", centered: "Mean-centred", sparse: "Sparse sum" };
+const LENS_TITLES = {
+  raw: { plain: "Direct match", technical: "Raw cosine" },
+  centered: { plain: "Cleaned match", technical: "Mean-centred" },
+  sparse: { plain: "6 distinct words", technical: "Sparse sum" },
+};
 const TIER_LABELS = { small: "4.6k", medium: "23k", large: "119k" };
 const SHORT_MODELS = { qwen3vl: "Qwen3-VL 2B", gemma2: "EmbeddingGemma 2", siglip2: "SigLIP 2" };
 const SHORT_VIDEO_NAMES = {
@@ -233,7 +247,7 @@ export function createExplorer(manifest, state) {
       }
       strip.append(frames);
 
-      const changeRow = row("lane", "Δ cut");
+      const changeRow = row("lane", getCopyMode() === "technical" ? "Δ cut" : "Cut");
       const amounts = indices.map((i) => readouts.segments[`${video.id}:${i}`]?.change?.amount ?? 0);
       const peak = Math.max(...amounts) || 1;
       for (const amount of amounts) {
@@ -300,10 +314,13 @@ export function createExplorer(manifest, state) {
 
   function renderPhraseRows(words, count = 12, { instant = false } = {}) {
     const top = words.slice(0, count);
-    if (!top.length) return `<p class="hint">No phrases exported for this clip at this vocabulary size.</p>`;
+    const mode = getCopyMode();
+    if (!top.length) return `<p class="hint">No phrases exported for this clip at this word list size.</p>`;
     // Honest bars: drawn from 0 and scaled to this list's #1 score, so 0.683 vs 0.693 reads as
     // 99% vs 100%, never as a 10× gap. Negative scores draw no bar.
     const best = Math.max(...top.map(([, s]) => s));
+    const fillerWord = mode === "technical" ? "hub" : "filler";
+    const fillerTip = mode === "technical" ? "Hub token: lands near many unrelated clips" : "Generic word that shows up on many unrelated clips";
     return `<ol class="phrase-table${instant ? " is-instant" : ""}">
       ${top
         .map(([phrase, score], idx) => {
@@ -311,7 +328,7 @@ export function createExplorer(manifest, state) {
           const hub = isKnownHub(phrase);
           return `<li class="phrase-row${idx < 3 ? " is-top" : ""}">
             <span class="phrase-rank">#${idx + 1}</span>
-            <span class="phrase-text">${esc(phrase)}${hub ? '<span class="hub-tag" title="Hub: lands near many unrelated clips">hub</span>' : ""}</span>
+            <span class="phrase-text">${esc(phrase)}${hub ? `<span class="hub-tag" title="${fillerTip}">${fillerWord}</span>` : ""}</span>
             <span class="phrase-bar" title="${Math.round(ratio * 100)}% of the #1 score"><span style="transform:scaleX(${ratio.toFixed(3)})"></span></span>
             <span class="phrase-score">${formatScore(score)}</span>
           </li>`;
@@ -361,11 +378,13 @@ export function createExplorer(manifest, state) {
     const tierMeta = manifest.tiers.find((t) => t.id === state.tier);
     const tierCount = tierMeta ? tierMeta.size.toLocaleString() : state.tier;
 
+    const mode = getCopyMode();
+    const isTech = mode === "technical";
     const primaryData = (await loadReadouts(state.model, state.tier)).segments[key];
     const { words, fit } = extractWords(primaryData, state.lens);
-    let note = LENS_NOTES[state.lens];
+    let note = pickCopy(LENS_NOTES[state.lens], mode);
     if (state.lens === "sparse" && fit !== null && !state.compare) {
-      note += ` (${Math.round(fit * 100)}% fit)`;
+      note += isTech ? ` (${Math.round(fit * 100)}% fit)` : ` Matches ${Math.round(fit * 100)}% of this clip.`;
     }
     $("lens-note").textContent = note;
 
@@ -375,28 +394,37 @@ export function createExplorer(manifest, state) {
     const change = prevPublic ? primaryData?.change : null;
     const prevTime = formatTime(clipStart - manifest.segmentSeconds);
     const deltaOwner = esc(SHORT_MODELS[state.model] || activeModelMeta.label);
+    const unitWord = isTech ? "phrases" : "words";
     if (!change) {
-      const why = state.index === 0 ? "Initial clip (t = 0:00)" : !prevPublic ? "No adjacent 5 s baseline" : "No delta exported";
-      $("change").innerHTML = `<span class="change-label">${deltaOwner} Δ</span><span class="change-none">${why}</span>`;
+      const why =
+        state.index === 0
+          ? isTech ? "Initial clip (t = 0:00)" : "First clip of video"
+          : !prevPublic
+            ? isTech ? "No adjacent 5 s baseline" : "No previous 5s clip"
+            : isTech ? "No delta exported" : "No change data";
+      $("change").innerHTML = `<span class="change-label">${deltaOwner} ${isTech ? "Δ" : "change"}</span><span class="change-none">${why}</span>`;
     } else if (!change.appeared.length && !change.faded.length) {
-      $("change").innerHTML = `<span class="change-label">${deltaOwner} Δ since ${prevTime} · ${change.amount.toFixed(3)}</span><span class="change-none">No phrase entered or left the top list</span>`;
+      const head = isTech ? `${deltaOwner} Δ since ${prevTime} · ${change.amount.toFixed(3)}` : `${deltaOwner} change since ${prevTime}`;
+      $("change").innerHTML = `<span class="change-label">${head}</span><span class="change-none">Top words stayed the same</span>`;
     } else {
+      const head = isTech ? `${deltaOwner} Δ since ${prevTime} · ${change.amount.toFixed(3)}` : `${deltaOwner} change since ${prevTime}`;
       $("change").innerHTML =
-        `<span class="change-label">${deltaOwner} Δ since ${prevTime} · ${change.amount.toFixed(3)}</span>` +
+        `<span class="change-label">${head}</span>` +
         `<span class="change-pills">` +
         change.appeared.slice(0, 3).map((w) => `<span class="delta-pill plus">+${esc(w)}</span>`).join("") +
         change.faded.slice(0, 3).map((w) => `<span class="delta-pill minus">−${esc(w)}</span>`).join("") +
         `</span>`;
     }
 
+    const lensTitle = pickCopy(LENS_TITLES[state.lens], mode);
     if (!state.compare) {
       $("readout-summary").innerHTML =
-        `<b>${esc(activeModelMeta.label)}</b> <span class="sep">·</span> ${esc(LENS_TITLES[state.lens])} <span class="sep">·</span> ${tierCount} phrases`;
+        `<b>${esc(activeModelMeta.label)}</b> <span class="sep">·</span> ${esc(lensTitle)} <span class="sep">·</span> ${tierCount} ${unitWord}`;
       phraseView.classList.remove("is-compare");
       phraseView.innerHTML = renderPhraseRows(words, state.lens === "sparse" ? 6 : 12, { instant });
     } else {
       $("readout-summary").innerHTML =
-        `<b>All 3 encoders side by side</b> <span class="sep">·</span> ${esc(LENS_TITLES[state.lens])} <span class="sep">·</span> ${tierCount} phrases`;
+        `<b>${isTech ? "All 3 encoders side by side" : "All 3 models side by side"}</b> <span class="sep">·</span> ${esc(lensTitle)} <span class="sep">·</span> ${tierCount} ${unitWord}`;
       const allReadouts = await Promise.all(
         manifest.models.map(async (m) => ({
           meta: m,
@@ -409,15 +437,15 @@ export function createExplorer(manifest, state) {
           .map(({ meta, seg }) => {
             const extracted = extractWords(seg, state.lens);
             const isBestLens = meta.bestLens === state.lens;
-            const altLens = meta.bestLens;
+            const altLens = pickCopy(LENS_TITLES[meta.bestLens], mode).toLowerCase();
             return `<div class="compare-col${meta.id === state.model ? " is-primary" : ""}">
               <div class="compare-col-head">
                 <button type="button" class="compare-focus-btn" data-focus-model="${esc(meta.id)}" title="Focus ${esc(meta.label)}">
                   <b>${esc(SHORT_MODELS[meta.id] || meta.label)}</b>
-                  <span>${meta.dim}-d · ${esc(meta.kind)}</span>
+                  <span>${isTech ? `${meta.dim}-d · ${esc(meta.kind)}` : esc(meta.kind)}</span>
                 </button>
                 <span class="compare-lens-tag${isBestLens ? " good" : " warn"}">
-                  ${isBestLens ? `best: ${LENS_TITLES[state.lens].toLowerCase()}` : `best: ${LENS_TITLES[altLens].toLowerCase()}`}
+                  ${isBestLens ? `best: ${lensTitle.toLowerCase()}` : `best: ${altLens}`}
                 </span>
               </div>
               ${renderPhraseRows(extracted.words, state.lens === "sparse" ? 6 : 8, { instant })}
@@ -447,7 +475,17 @@ export function createExplorer(manifest, state) {
     listeners.forEach((fn) => fn(state, options));
   }
 
-  return { set, onChange: (fn) => listeners.add(fn), stopInlinePlayer };
+  function refreshCopy() {
+    const cutLabel = labels.querySelector(".strip-label.lane");
+    if (cutLabel) {
+      const next = getCopyMode() === "technical" ? "Δ cut" : "Cut";
+      cutLabel.textContent = next;
+      cutLabel.title = next;
+    }
+    void renderReadout({ instant: true });
+  }
+
+  return { set, onChange: (fn) => listeners.add(fn), stopInlinePlayer, refreshCopy };
 }
 
 export function offsetOf(manifest, videoId) {

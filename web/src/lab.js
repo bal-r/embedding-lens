@@ -10,8 +10,11 @@ export function registerCard(fn, rank = 50) {
 }
 
 export function syncLabCopy(mode = getCopyMode()) {
-  document.querySelectorAll("#lab-root .takeaway[data-takeaway-readable]").forEach((el) => {
-    el.textContent = mode === "jargon" ? el.dataset.takeawayJargon : el.dataset.takeawayReadable;
+  document.querySelectorAll("#lab-root h3[data-title-plain]").forEach((el) => {
+    el.textContent = mode === "technical" ? el.dataset.titleTechnical : el.dataset.titlePlain;
+  });
+  document.querySelectorAll("#lab-root .takeaway[data-takeaway-plain]").forEach((el) => {
+    el.textContent = mode === "technical" ? el.dataset.takeawayTechnical : el.dataset.takeawayPlain;
   });
 }
 
@@ -33,15 +36,22 @@ export async function createLab(manifest) {
 export function card({ title, takeaway, wide = false, body }) {
   const el = document.createElement("article");
   el.className = `card${wide ? " wide" : ""}`;
-  const readable = typeof takeaway === "string" ? takeaway : takeaway?.readable ?? "";
-  const jargon = typeof takeaway === "string" ? takeaway : takeaway?.jargon ?? readable;
+  const titlePlain = typeof title === "string" ? title : title?.plain ?? "";
+  const titleTech = typeof title === "string" ? title : title?.technical ?? titlePlain;
+  const plain = typeof takeaway === "string" ? takeaway : takeaway?.plain ?? "";
+  const technical = typeof takeaway === "string" ? takeaway : takeaway?.technical ?? plain;
+
+  const h = document.createElement("h3");
+  h.dataset.titlePlain = titlePlain;
+  h.dataset.titleTechnical = titleTech;
+  h.textContent = pickCopy({ plain: titlePlain, technical: titleTech });
+
   const p = document.createElement("p");
   p.className = "takeaway";
-  p.dataset.takeawayReadable = readable;
-  p.dataset.takeawayJargon = jargon;
-  p.textContent = pickCopy({ readable, jargon });
-  const h = document.createElement("h3");
-  h.textContent = title;
+  p.dataset.takeawayPlain = plain;
+  p.dataset.takeawayTechnical = technical;
+  p.textContent = pickCopy({ plain, technical });
+
   el.append(h, p, body);
   return el;
 }

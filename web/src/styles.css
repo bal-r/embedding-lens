@@ -2080,6 +2080,25 @@ button.chip:active {
   overflow-wrap: anywhere;
 }
 
+.footer-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 14px;
+}
+
+.footer-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.footer-mode-label {
+  font-size: 0.7812rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
 .footer-links {
   display: flex;
   gap: 20px;
@@ -2490,6 +2509,10 @@ button.chip:active {
   .footer {
     padding-left: max(16px, env(safe-area-inset-left, 0px));
     padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+
+  .footer-right {
+    align-items: flex-start;
   }
 }
 
