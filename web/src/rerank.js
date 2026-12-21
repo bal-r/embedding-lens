@@ -1,5 +1,6 @@
 // Rerank: connected second-stage view inside the Workbench. Draws the top-8 slope movement
 // from embedding readout to Qwen3-VL-Reranker 2B (top-50 re-sort) with exact rank delta badges.
+import { getCopyMode } from "./copy-mode.js";
 import { backend, formatScore, formatTime, liveRerank, loadReadouts, loadRerank, shortTitle, timeOf, youtubeSeconds } from "./data.js";
 import { esc } from "./explorer.js";
 import { busy, waiting } from "./wait.js";
@@ -24,11 +25,17 @@ export function createRerank(manifest, state, explorer) {
     const model = manifest.models.find((m) => m.id === state.model) || manifest.models[0];
     const video = manifest.videos.find((v) => v.id === state.video);
     const lens = model.bestLens;
-    const tierLabel = state.tier === "large" ? "118,979 nouns" : state.tier === "medium" ? "22,985 phrases" : "4,585 tags";
+    const isTech = getCopyMode() === "technical";
+    const tierLabel = isTech
+      ? state.tier === "large" ? "118,979 nouns" : state.tier === "medium" ? "22,985 phrases" : "4,585 tags"
+      : state.tier === "large" ? "118,979 words" : state.tier === "medium" ? "22,985 words" : "4,585 tags";
 
     const clipTime = formatTime(timeOf(manifest, key));
     const ytNote = video?.offset ? ` (YT ${formatTime(youtubeSeconds(manifest, key))})` : "";
-    meta.textContent = `First stage: ${model.label} (${lens === "centered" ? "mean-centred" : "raw"}) · ${tierLabel} · ${shortTitle(video)} ${clipTime}${ytNote}`;
+    const lensLabel = isTech
+      ? lens === "centered" ? "mean-centred" : "raw cosine"
+      : lens === "centered" ? "cleaned" : "direct";
+    meta.textContent = `${isTech ? "First stage" : "Initial pass"}: ${model.label} (${lensLabel}) · ${tierLabel} · ${shortTitle(video)} ${clipTime}${ytNote}`;
 
     const [readouts, reranked] = await Promise.all([
       loadReadouts(state.model, state.tier),
@@ -76,13 +83,14 @@ export function createRerank(manifest, state, explorer) {
     const rows = Math.max(1, Math.min(ROWS, Math.max(before.length, after.length)));
     const shownBefore = Math.min(rows, before.length);
 
+    const firstHead = getCopyMode() === "technical" ? `Bi-encoder top ${shownBefore}` : `Initial top ${shownBefore}`;
     if (compact) {
       // Clean 2-column structured diff cards on narrow phones so zero text truncates or collides
       const rightRank = new Map(after.slice(0, rows).map(([p], i) => [p, i + 1]));
       chart.innerHTML = `
         <div class="rerank-mobile-grid">
           <div class="rerank-col">
-            <div class="rerank-col-title">First-stage top ${shownBefore}</div>
+            <div class="rerank-col-title">${firstHead}</div>
             <ol class="rerank-list">
               ${before
                 .slice(0, rows)
@@ -168,7 +176,7 @@ export function createRerank(manifest, state, explorer) {
 
     chart.innerHTML = `
       <div class="slope-stage" style="height:${height}px">
-        <div class="slope-head left" style="width:${leftCol}px">Embedding top ${shownBefore}</div>
+        <div class="slope-head left" style="width:${leftCol}px">${firstHead}</div>
         <div class="slope-head right" style="width:${rightCol}px">Qwen3-VL-Reranker (top ${k})</div>
         <svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Slope comparison from embedding top ${shownBefore} to reranked top ${Math.min(rows, after.length)}">
           <g class="lines">${lines.join("")}</g>

@@ -1,6 +1,7 @@
 // Reverse search: text to clip. Clicking any result card loads that clip into the Workbench;
 // a secondary link opens the exact YouTube timestamp.
 import { trackSearchExecuted } from "./analytics.js";
+import { getCopyMode, pickCopy } from "./copy-mode.js";
 import { backend, formatTime, liveSearch, loadSearch, plural, shortTitle, spriteUrl, timeOf, youtubeSeconds, youtubeUrl } from "./data.js";
 import { esc, offsetOf } from "./explorer.js";
 import { alignLiveScores, rankResults } from "./search-ranking.js";
@@ -31,9 +32,18 @@ const VISIBLE_PRESETS = [
 ];
 
 const PRESET_NOTES = {
-  sky: "On EmbeddingGemma 2, blank white Chrome T-Rex scores 2.2σ for “sky” ahead of mountain clips.",
-  "a computer screen": "Qwen3-VL and Gemma 2 rank the DCS F-16 debrief screen (#1, f16 2:55) ahead of Chrome T-Rex.",
-  "a dark tunnel at night": "Finds the 0:10 Höllental headlamp gorge at 3.8σ; SigLIP 2 also pulls in an Assetto Corsa underpass.",
+  sky: {
+    plain: "On EmbeddingGemma 2, blank white Chrome T-Rex ranks ahead of real mountain clips for “sky”.",
+    technical: "On EmbeddingGemma 2, blank white Chrome T-Rex scores +2.2σ for “sky” ahead of mountain clips.",
+  },
+  "a computer screen": {
+    plain: "Qwen3-VL and Gemma 2 rank the DCS F-16 debrief screen (#1, f16 2:55) ahead of Chrome T-Rex.",
+    technical: "Qwen3-VL and Gemma 2 rank the DCS F-16 debrief screen (#1, f16 2:55) ahead of Chrome T-Rex.",
+  },
+  "a dark tunnel at night": {
+    plain: "Finds the 0:10 Höllental headlamp gorge first; SigLIP 2 also pulls in an Assetto Corsa underpass.",
+    technical: "Finds the 0:10 Höllental headlamp gorge at +3.8σ; SigLIP 2 also pulls in an Assetto Corsa underpass.",
+  },
 };
 
 export function createSearch(manifest, state, explorer, onQuerySync) {
@@ -149,13 +159,17 @@ export function createSearch(manifest, state, explorer, onQuerySync) {
   }
 
   function render(scores, query) {
+    const mode = getCopyMode();
+    const isTech = mode === "technical";
     const order = rankResults(manifest, scores, { acrossVideos, limit: SHOW });
     const videos = new Set(order.map(({ key }) => key.split(":")[0])).size;
     const modelLabel = SHORT_MODELS[state.model] || state.model;
-    const extraNote = PRESET_NOTES[query] ? ` ${PRESET_NOTES[query]}` : "";
+    const extraNote = PRESET_NOTES[query] ? ` ${pickCopy(PRESET_NOTES[query], mode)}` : "";
     summary.textContent =
       (order.length
-        ? `${plural(order.length, "clip")} across ${plural(videos, "video")} (${modelLabel}, z-score above corpus mean).`
+        ? isTech
+          ? `${plural(order.length, "clip")} across ${plural(videos, "video")} (${modelLabel}, z-score above corpus mean).`
+          : `${plural(order.length, "matching clip")} across ${plural(videos, "video")} (${modelLabel}).`
         : `No clip scored for “${query}” with ${modelLabel}.`) +
       extraNote;
 
@@ -180,7 +194,7 @@ export function createSearch(manifest, state, explorer, onQuerySync) {
         <div class="meta">
           <button type="button" class="meta-load" title="${esc(video.title)} · ${clipTime}">${esc(shortName)} · ${clipTime}</button>
           <span class="meta-right">
-            <span class="zscore">${score >= 0 ? "+" : "−"}${Math.abs(score).toFixed(1)}σ</span>
+            <span class="zscore">${score >= 0 ? "+" : "−"}${Math.abs(score).toFixed(1)}${isTech ? "σ" : ""}</span>
             <a class="result-yt" href="${esc(ytUrl)}" target="_blank" rel="noopener" title="Watch on YouTube (${ytStart})" aria-label="Watch on YouTube">YT ↗</a>
           </span>
         </div>`;

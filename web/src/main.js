@@ -1,6 +1,6 @@
 import "./styles.css";
 import { initAnalytics } from "./analytics.js";
-import { initLabCopyMode } from "./copy-mode.js";
+import { initSiteCopyMode } from "./copy-mode.js";
 import { backend, detectBackend, loadManifest } from "./data.js";
 import { createExplorer } from "./explorer.js";
 import { createGame } from "./game.js";
@@ -55,7 +55,7 @@ async function main() {
   // 1. Fire cookieless $pageview FIRST before any history.replaceState touches location.search
   initAnalytics();
 
-  const labCopyMode = initLabCopyMode();
+  const siteCopyMode = initSiteCopyMode();
   const manifest = await loadManifest();
   stats(manifest);
   statusPill();
@@ -83,10 +83,15 @@ async function main() {
   await rerank.render();
 
   const search = createSearch(manifest, state, explorer, () => syncUrl());
-  createGame(manifest, explorer);
+  const game = createGame(manifest, explorer);
   const lab = await createLab(manifest);
 
-  labCopyMode.onChange((mode) => {
+  siteCopyMode.onChange((mode) => {
+    plays.syncCopy(mode);
+    explorer.refreshCopy();
+    rerank.render();
+    search.refresh();
+    game.refreshCopy();
     lab.syncCopy(mode);
   });
 

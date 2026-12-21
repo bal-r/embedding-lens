@@ -1,6 +1,7 @@
 // Beat the vector: write up to 5 words for a clip, inspect exact vocabulary ranks in tabular-nums,
 // compare against the model's top hubs, or open the round's clip straight in the Workbench.
 import { trackGameRoundScored } from "./analytics.js";
+import { getCopyMode } from "./copy-mode.js";
 import { backend, formatTime, liveScore, loadGameRanks, loadGameVocab, loadReadouts, shortTitle, spriteUrl, timeOf } from "./data.js";
 import { esc, isKnownHub } from "./explorer.js";
 import { isAvailable } from "./segments.js";
@@ -129,10 +130,11 @@ export function createGame(manifest, explorer) {
   }
 
   function modeDescription() {
+    const isTech = getCopyMode() === "technical";
     const modelLabel = manifest.models.find((m) => m.id === activeModel)?.label ?? activeModel;
-    if (backend.live) return `${modelLabel} · 118,979-noun index (live)`;
-    if (game.hasOfflineTable) return `${modelLabel} · ${game.vocabList.length.toLocaleString()}-phrase index`;
-    return `${modelLabel} · top-24 readout`;
+    if (backend.live) return `${modelLabel} · ${isTech ? "118,979-noun index" : "118,979-word list"} (live)`;
+    if (game.hasOfflineTable) return `${modelLabel} · ${game.vocabList.length.toLocaleString()}${isTech ? "-phrase index" : "-word list"}`;
+    return `${modelLabel} · ${isTech ? "top-24 readout" : "top 24 words"}`;
   }
 
   function renderRound({ restoreChips = false } = {}) {
@@ -381,20 +383,21 @@ export function createGame(manifest, explorer) {
           .join("")}
       </div>
       <p class="hint">
-        Scored by <b>${esc(modelMeta.label)}</b> (${bestLens === "centered" ? "mean-centred" : "raw"})${result.live ? " · live 119k index" : result.partial ? " · offline top-24 check" : " · 23k index"}.
+        Scored by <b>${esc(modelMeta.label)}</b>${getCopyMode() === "technical" ? ` (${bestLens === "centered" ? "mean-centred" : "raw"})${result.live ? " · live 119k index" : result.partial ? " · offline top-24 check" : " · 23k index"}` : ""}.
         Round score: <b>${Math.round(points)} / 100</b>.
       </p>
       <div class="model-says">
-        <h4>${esc(SHORT_MODELS[activeModel] || modelMeta.label)} top 8 phrases</h4>
+        <h4>${esc(SHORT_MODELS[activeModel] || modelMeta.label)} top 8 ${getCopyMode() === "technical" ? "phrases" : "words"}</h4>
         <div class="chips">
           ${topPairs
             .map(([p, s], rIdx) => {
               const hit = guessedForms.has(p.toLowerCase());
               const hub = !hit && isHubLike(p);
-              return `<span class="chip model-word${hit ? " is-hit" : ""}${hub ? " is-hub" : ""}" title="Rank #${rIdx + 1}, cosine ${s.toFixed(3)}">
+              const tagText = getCopyMode() === "technical" ? "hub" : "filler";
+              return `<span class="chip model-word${hit ? " is-hit" : ""}${hub ? " is-hub" : ""}" title="Rank #${rIdx + 1}, score ${s.toFixed(3)}">
                 <span class="mw-rank">#${rIdx + 1}</span>
                 <span>${esc(p)}</span>
-                ${hit ? '<b class="mw-tag">hit</b>' : hub ? '<i class="mw-tag">hub</i>' : `<span class="mw-cos">${s.toFixed(2)}</span>`}
+                ${hit ? '<b class="mw-tag">hit</b>' : hub ? `<i class="mw-tag">${tagText}</i>` : `<span class="mw-cos">${s.toFixed(2)}</span>`}
               </span>`;
             })
             .join("")}
@@ -433,13 +436,15 @@ export function createGame(manifest, explorer) {
     root.querySelector("#again").addEventListener("click", () => start());
   }
 
-  backend.listeners.add(() => {
+  function refreshCopy() {
     const note = root.querySelector("#game-mode-note");
     if (note && game) note.textContent = modeDescription();
-  });
+  }
+
+  backend.listeners.add(refreshCopy);
 
   start();
-  return { restart: () => start() };
+  return { restart: () => start(), refreshCopy };
 }
 
 function topPct(rank, size) {
