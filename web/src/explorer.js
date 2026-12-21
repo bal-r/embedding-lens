@@ -1,6 +1,7 @@
 // Workbench: pick a video, scrub 5-second clips, play the 5s YouTube excerpt inline, inspect
 // ranked phrases with proportional score bars, and compare all 3 encoders side by side.
 import { trackModelCompared, trackVideoClipPlayed } from "./analytics.js";
+import { getCopyMode, pickCopy } from "./copy-mode.js";
 import {
   formatScore,
   formatTime,
@@ -18,18 +19,24 @@ import { isAvailable, visibleIndices } from "./segments.js";
 import { buildCanonicalPlayUrl } from "./url-state.js";
 
 const LENS_NOTES = {
-  raw: "Direct cosine similarity cos(v, t). Highest visible precision on Qwen3-VL 2B (80% at 23k) and SigLIP 2 (75% at 23k).",
-  centered:
-    "Subtracts mean video and mean phrase vectors before cosine comparison. Fixes EmbeddingGemma 2's crowded raw cone (52% → 55% at 23k; 42% → 50% at 119k).",
-  sparse:
-    "Greedy non-negative sum of 6 centred phrase vectors. Minimises redundancy and raises clip recall@5, while later terms drift off-screen.",
+  raw: {
+    readable: "Direct match score without cleanup. Best out of the box on Qwen3-VL 2B (80%) and SigLIP 2 (75%).",
+    jargon: "Direct cosine similarity cos(v, t). Peak precision@5 on Qwen3-VL 2B (80% at 23k) and SigLIP 2 (75% at 23k).",
+  },
+  centered: {
+    readable: "Subtracts the average clip and average word first so generic filler words stop winning. Essential for EmbeddingGemma 2.",
+    jargon: "Cosine after subtracting corpus mean v̄ and vocabulary mean t̄. Suppresses modality-cone hubs on EmbeddingGemma 2.",
+  },
+  sparse: {
+    readable: "Picks 6 non-repeating words that together fingerprint this clip. High clip lookup, noisy for user-facing tags.",
+    jargon: "6-step non-negative matching pursuit in centred space; minimises inter-term cosine while fitting residual directions.",
+  },
 };
 
 const LENS_TITLES = { raw: "Raw cosine", centered: "Mean-centred", sparse: "Sparse sum" };
 const TIER_LABELS = { small: "4.6k", medium: "23k", large: "119k" };
 const SHORT_MODELS = { qwen3vl: "Qwen3-VL 2B", gemma2: "EmbeddingGemma 2", siglip2: "SigLIP 2" };
 const LANE_COUNT = 6;
-const BAR_NOTE = `<p class="phrase-foot">Bars start at 0 and scale to each list's #1 score.</p>`;
 
 // Hubs named in the published findings: short tokens that EmbeddingGemma 2's raw cone puts on top
 // of unrelated clips, plus rare anchors the sparse readout leans on. A word being short is not
@@ -61,6 +68,17 @@ export function createExplorer(manifest, state) {
   const listeners = new Set();
 
   let playingClipKey = null;
+  let lastFit = null;
+
+  function updateLensNote(mode = getCopyMode()) {
+    const el = $("lens-note");
+    if (!el) return;
+    let note = pickCopy(LENS_NOTES[state.lens], mode);
+    if (state.lens === "sparse" && lastFit !== null && !state.compare) {
+      note += ` Fits ${Math.round(lastFit * 100)}% of this clip vector's direction.`;
+    }
+    el.textContent = note;
+  }
 
   // Video tabs
   for (const video of manifest.videos) {
@@ -360,11 +378,8 @@ export function createExplorer(manifest, state) {
 
     const primaryData = (await loadReadouts(state.model, state.tier)).segments[key];
     const { words, fit } = extractWords(primaryData, state.lens);
-    let note = LENS_NOTES[state.lens];
-    if (state.lens === "sparse" && fit !== null && !state.compare) {
-      note += ` Reconstructs ${Math.round(fit * 100)}% of this clip vector's direction.`;
-    }
-    $("lens-note").textContent = note;
+    lastFit = fit;
+    updateLensNote();
 
     // Vector delta since the previous clip, always named after the model it belongs to
     const prevKey = `${state.video}:${state.index - 1}`;
@@ -373,12 +388,7 @@ export function createExplorer(manifest, state) {
     const prevTime = formatTime(clipStart - manifest.segmentSeconds);
     const deltaOwner = esc(SHORT_MODELS[state.model] || activeModelMeta.label);
     if (!change) {
-      const why =
-        state.index === 0
-          ? "First clip of this video, nothing to subtract"
-          : !prevPublic
-            ? `The ${prevTime} clip is withheld from the public demo, so no delta is shown`
-            : "No delta exported for this clip";
+      const why = state.index === 0 ? "Initial clip (t = 0:00)" : !prevPublic ? "No adjacent 5 s baseline" : "No delta exported";
       $("change").innerHTML = `<span class="change-label">${deltaOwner} Δ</span><span class="change-none">${why}</span>`;
     } else if (!change.appeared.length && !change.faded.length) {
       $("change").innerHTML = `<span class="change-label">${deltaOwner} Δ since ${prevTime} · ${change.amount.toFixed(3)}</span><span class="change-none">No phrase entered or left the top list</span>`;
@@ -395,7 +405,7 @@ export function createExplorer(manifest, state) {
       $("readout-summary").innerHTML =
         `<b>${esc(activeModelMeta.label)}</b> <span class="sep">·</span> ${esc(LENS_TITLES[state.lens])} <span class="sep">·</span> ${tierCount} phrases`;
       phraseView.classList.remove("is-compare");
-      phraseView.innerHTML = renderPhraseRows(words, state.lens === "sparse" ? 6 : 12, { instant }) + (words.length ? BAR_NOTE : "");
+      phraseView.innerHTML = renderPhraseRows(words, state.lens === "sparse" ? 6 : 12, { instant });
     } else {
       $("readout-summary").innerHTML =
         `<b>All 3 encoders side by side</b> <span class="sep">·</span> ${esc(LENS_TITLES[state.lens])} <span class="sep">·</span> ${tierCount} phrases`;
@@ -426,7 +436,7 @@ export function createExplorer(manifest, state) {
             </div>`;
           })
           .join("")}
-      </div>${BAR_NOTE}`;
+      </div>`;
       phraseView.querySelectorAll("[data-focus-model]").forEach((btn) => {
         btn.addEventListener("click", () => set({ model: btn.dataset.focusModel, compare: false }));
       });
@@ -449,7 +459,7 @@ export function createExplorer(manifest, state) {
     listeners.forEach((fn) => fn(state, options));
   }
 
-  return { set, onChange: (fn) => listeners.add(fn), stopInlinePlayer };
+  return { set, onChange: (fn) => listeners.add(fn), stopInlinePlayer, refreshCopy: updateLensNote };
 }
 
 export function offsetOf(manifest, videoId) {

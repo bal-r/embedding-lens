@@ -62,7 +62,7 @@ function closest(word, vocab, n = 3) {
 
 const isHubLike = isKnownHub;
 
-export function createGame(manifest, explorer) {
+export function createGame(manifest, explorer, onOpenWorkbench) {
   const root = document.getElementById("game-root");
   const modelPicker = document.getElementById("game-model-picker");
   let activeModel = manifest.defaultModel;
@@ -123,16 +123,15 @@ export function createGame(manifest, explorer) {
   function openRoundInWorkbench(key) {
     const [vid, idx] = key.split(":");
     const modelMeta = manifest.models.find((m) => m.id === activeModel) || manifest.models[0];
+    onOpenWorkbench?.("#explore");
     explorer.set({ video: vid, index: Number(idx), model: activeModel, lens: modelMeta.bestLens, tier: "medium", compare: false });
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    document.getElementById("explore")?.scrollIntoView({ behavior: reduced ? "instant" : "smooth" });
   }
 
   function modeDescription() {
     const modelLabel = manifest.models.find((m) => m.id === activeModel)?.label ?? activeModel;
-    if (backend.live) return `Scoring against ${modelLabel} across 118,979 phrases (live).`;
-    if (game.hasOfflineTable) return `Scoring against ${modelLabel} across ${game.vocabList.length.toLocaleString()} precomputed phrases.`;
-    return `Static snapshot: ${modelLabel} checks its top-24 precomputed phrases offline (full 22,985-word table bundled for Qwen3-VL 2B).`;
+    if (backend.live) return `${modelLabel} · 118,979-noun index (live)`;
+    if (game.hasOfflineTable) return `${modelLabel} · ${game.vocabList.length.toLocaleString()}-phrase index`;
+    return `${modelLabel} · top-24 readout`;
   }
 
   function renderRound({ restoreChips = false } = {}) {

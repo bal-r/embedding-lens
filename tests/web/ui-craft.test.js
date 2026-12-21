@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { TAB_COPY, TAB_IDS } from "../../web/src/copy-mode.js";
 import { PLAYS } from "../../web/src/plays.js";
 import { isAvailable } from "../../web/src/segments.js";
 
 const manifest = JSON.parse(readFileSync(new URL("../../web/public/data/manifest.json", import.meta.url)));
 const html = readFileSync(new URL("../../web/index.html", import.meta.url), "utf8");
 const css = readFileSync(new URL("../../web/src/styles.css", import.meta.url), "utf8");
+const labCards = readFileSync(new URL("../../web/src/lab-cards.js", import.meta.url), "utf8");
+const explorerSrc = readFileSync(new URL("../../web/src/explorer.js", import.meta.url), "utf8");
 
 test("all 6 Finding / Play cards reference valid public clips and readouts", () => {
   assert.equal(PLAYS.length, 6);
@@ -70,4 +73,19 @@ test("CSS gates every :hover inside @media (hover: hover) and (pointer: fine) an
   assert.match(css, /touch-action:\s*pan-x/);
   assert.match(css, /overscroll-behavior-x:\s*contain/);
   assert.match(css, /env\(safe-area-inset-top/);
+});
+
+test("every tab has both readable and jargon copy, and disclaimers stay out of scientific views", () => {
+  for (const id of [...TAB_IDS, "rerank"]) {
+    assert.ok(TAB_COPY[id]?.readable?.trim().length > 20, `${id}: missing readable copy`);
+    assert.ok(TAB_COPY[id]?.jargon?.trim().length > 20, `${id}: missing jargon copy`);
+    assert.notEqual(TAB_COPY[id].readable, TAB_COPY[id].jargon, `${id}: readable and jargon must differ`);
+  }
+  const banned = /withheld from public|one AI annotator|same annotator prompt|at the cost of off-screen|withheld from the public demo/i;
+  assert.doesNotMatch(html, banned, "found disclaimer text in index.html");
+  assert.doesNotMatch(labCards, banned, "found disclaimer text in lab-cards.js");
+  assert.doesNotMatch(explorerSrc, banned, "found disclaimer text in explorer.js");
+  assert.match(html, /id="copy-mode-toggle"/);
+  assert.match(html, /data-mode-btn="readable"/);
+  assert.match(html, /data-mode-btn="jargon"/);
 });

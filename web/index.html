@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f6f2" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101216" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf9f6" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d0e11" />
     <meta name="color-scheme" content="light dark" />
     <title>embedding-lens — Video embedding readouts, model comparison &amp; reranking | Balta Tech</title>
     <meta name="description" content="Inspect 289 five-second video clips across Qwen3-VL-Embedding 2B, EmbeddingGemma 2, SigLIP 2, and Qwen3-VL-Reranker 2B. Measured retrieval vs. visible precision data and MIT code." />
@@ -62,51 +62,54 @@
         </svg>
         <span>embedding-lens</span>
       </a>
-      <nav aria-label="Sections">
-        <a href="#findings">Findings</a>
-        <a href="#explore">Workbench</a>
-        <a href="#search">Search</a>
-        <a href="#game">Challenge</a>
-        <a href="#lab">Numbers</a>
-        <a href="https://github.com/bal-r/embedding-lens" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
+      <nav class="tab-nav" role="tablist" aria-label="Views">
+        <a href="#findings" role="tab" data-tab="findings" aria-controls="findings" aria-selected="true">Findings</a>
+        <a href="#explore" role="tab" data-tab="explore" aria-controls="explore" aria-selected="false">Workbench</a>
+        <a href="#search" role="tab" data-tab="search" aria-controls="search" aria-selected="false">Search</a>
+        <a href="#game" role="tab" data-tab="game" aria-controls="game" aria-selected="false">Challenge</a>
+        <a href="#lab" role="tab" data-tab="lab" aria-controls="lab" aria-selected="false">Numbers</a>
       </nav>
-      <button class="status" id="status" type="button" aria-haspopup="dialog" aria-controls="backend-help" title="Inspect static snapshot vs. live model backend">
-        <span class="status-dot"></span><span class="status-text">Static snapshot</span>
-      </button>
+      <div class="topbar-right">
+        <div class="segmented mode-toggle" id="copy-mode-toggle" role="group" aria-label="Explanation style">
+          <button type="button" data-mode-btn="readable" aria-pressed="true" title="Plain, application-focused explanation">Readable</button>
+          <button type="button" data-mode-btn="jargon" aria-pressed="false" title="Concise scientific terminology">Jargon</button>
+        </div>
+        <button class="status" id="status" type="button" aria-haspopup="dialog" aria-controls="backend-help" title="Inspect static snapshot vs. live model backend">
+          <span class="status-dot"></span><span class="status-text">Static</span>
+        </button>
+        <a class="topbar-ext" href="https://github.com/bal-r/embedding-lens" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
+      </div>
     </header>
 
     <main id="top">
-      <section id="findings" class="lead-section">
+      <section id="findings" class="lead-section" role="tabpanel">
         <div class="lead-head">
           <p class="provenance">
-            Field notes by <a href="https://balta-tech.com/en/">Balta Tech</a>
+            <b data-stat="segments">289</b> five-second clips<span hidden data-stat="seconds">5</span>
             <span class="sep" aria-hidden="true">·</span>
             <span>6 videos</span>
             <span class="sep" aria-hidden="true">·</span>
-            <span><b data-stat="segments">289</b> public <b data-stat="seconds">5</b>s clips</span>
-            <span class="sep" aria-hidden="true">·</span>
             <span>3 encoders + reranker</span>
             <span class="sep" aria-hidden="true">·</span>
-            <span>up to <b data-stat="vocab">118,979</b> nouns</span>
+            <span><b data-stat="vocab">118,979</b> nouns</span>
           </p>
-          <h1>Reading video embeddings back out as words</h1>
-          <p class="lede">
-            We cut six camera and simulator videos into five-second clips, embedded every clip alongside
-            three English phrase lists (4.6k, 23k, 119k), and scored the nearest phrases against the
-            frames. Pick any finding below to load that exact clip, readout, and top-50 reranker pass into
-            the workbench.
+          <h1>What video embeddings actually see</h1>
+          <p class="lede" data-copy="findings">
+            Video search and auto-tagging apps turn every clip into a list of numbers and match it against words.
+            Across 289 clips, here are six ways those matches break in real products — and how a fast second-pass
+            reranker fixes them.
           </p>
         </div>
         <div class="findings-grid" id="findings-grid"></div>
       </section>
 
-      <section id="explore" class="panel workbench-panel">
+      <section id="explore" class="panel workbench-panel" role="tabpanel" hidden>
         <div class="section-head workbench-head">
           <div>
-            <h2>Workbench</h2>
-            <p class="section-sub">
-              Scrub clips with <kbd>←</kbd> / <kbd>→</kbd>, play the 5-second source clip inline, or
-              compare all three encoders side by side on the same moment.
+            <h2>Clip workbench</h2>
+            <p class="section-sub" data-copy="explore">
+              Open the black box behind video auto-tagging and highlight detection: pick any 5-second clip to see
+              which words each model ranks highest, play the clip inline, or compare all three models side by side.
             </p>
           </div>
           <div class="workbench-tools">
@@ -173,17 +176,15 @@
           <div class="rerank-head">
             <div>
               <h3>Top-50 cross-modal rerank</h3>
-              <p class="section-sub">
-                Qwen3-VL-Reranker 2B reads the 5-second clip jointly with each of the active model's top
-                50 candidate phrases and re-orders them.
+              <p class="section-sub" data-copy="rerank">
+                Fast embedding models guess from a distance; this second-pass model watches the clip together with
+                the top 50 guesses and promotes what is genuinely on screen. This two-stage pattern makes
+                large-dictionary video tagging reliable.
               </p>
             </div>
+            <p class="rerank-meta" id="rerank-meta"></p>
           </div>
           <div class="rerank" id="rerank-root">
-            <div class="rerank-moment">
-              <div class="moment-frame"><div class="sprite" id="rerank-sprite"></div></div>
-              <p class="rerank-meta" id="rerank-meta"></p>
-            </div>
             <div class="rerank-chart-wrap">
               <div class="rerank-chart" id="rerank-chart"></div>
               <div class="rerank-empty-box" id="rerank-empty-box" hidden>
@@ -198,13 +199,14 @@
         </div>
       </section>
 
-      <section id="search" class="panel">
+      <section id="search" class="panel" role="tabpanel" hidden>
         <div class="section-head split-head">
           <div>
-            <h2>Reverse search: text to clip</h2>
-            <p class="section-sub">
-              Embed a query and rank all 289 public clips by z-scored cosine similarity across this corpus.
-              Click any result card to open it in the workbench.
+            <h2>Text-to-clip search</h2>
+            <p class="section-sub" data-copy="search">
+              Type a scene description to find matching 5-second moments across footage — how search works in a
+              dashcam archive, sports library, or video editor. Notice where models nail dark tunnels yet confuse
+              a white browser game with open sky.
             </p>
           </div>
           <div class="segmented" id="search-model-picker" role="group" aria-label="Search model"></div>
@@ -236,13 +238,13 @@
         <div class="search-lanes" id="search-lanes"></div>
       </section>
 
-      <section id="game" class="panel">
+      <section id="game" class="panel" role="tabpanel" hidden>
         <div class="section-head split-head">
           <div>
             <h2>Beat the vector</h2>
-            <p class="section-sub">
-              Write up to five words or phrases for a random five-second clip. We look up the exact rank
-              of each guess inside the model's vocabulary and compare your labels against its top phrases.
+            <p class="section-sub" data-copy="game">
+              Describe a random 5-second clip in plain words to see where human search terms land inside the
+              model's 23,000-word vocabulary — a quick reality check before shipping raw vector search to users.
             </p>
           </div>
           <div class="segmented" id="game-model-picker" role="group" aria-label="Challenge model"></div>
@@ -250,47 +252,45 @@
         <div class="game" id="game-root"></div>
       </section>
 
-      <section id="lab" class="panel">
+      <section id="lab" class="panel" role="tabpanel" hidden>
         <div class="section-head">
           <h2>Measured numbers and setup</h2>
-          <p class="section-sub">
-            Every table and bar below is rendered directly from the committed experiment logs in
-            <code>web/public/data/results/</code>.
+          <p class="section-sub" data-copy="lab">
+            Practical benchmarks for choosing a video search or tagging stack: visual accuracy vs. dictionary
+            size, second-pass reranker gains, Mac indexing speed, and where single vectors miss motion direction.
           </p>
         </div>
-        <div class="spec-block" aria-label="Experiment setup and limits">
+        <div class="spec-block" aria-label="Experimental setup">
           <div class="spec-item">
             <span class="spec-key">Corpus</span>
             <p>
-              <b>6</b> own videos (3 camera, 3 game-engine), cut into <b>291</b> five-second clips;
-              <b>289</b> in the public demo (<code>zugspitze:40</code> and <code>zugspitze:45</code>
-              withheld from public assets while keeping corpus indices fixed).
+              <b>6</b> videos (3 camera, 3 simulator) · <b>291</b> five-second clips (<i>N</i> = 291).
             </p>
           </div>
           <div class="spec-item">
-            <span class="spec-key">Models &amp; frame sampling</span>
+            <span class="spec-key">Models</span>
             <p>
-              <b>Qwen3-VL-Embedding 2B</b> (2048-d, 10 ordered frames/clip at 2 fps) ·
-              <b>EmbeddingGemma 2</b> (768-d, MP4 clip sampled internally at 1 fps = 5 frames) ·
-              <b>SigLIP 2 base</b> (768-d, mean of 10 frames at 2 fps) ·
-              <b>Qwen3-VL-Reranker 2B</b> (joint video-phrase top-50 re-sort).
+              <b>Qwen3-VL-Embedding 2B</b> (2048-d, 2 fps, 10 frames) ·
+              <b>EmbeddingGemma 2</b> (768-d, 1 fps, 5 frames) ·
+              <b>SigLIP 2</b> (768-d, 2 fps frame mean) ·
+              <b>Qwen3-VL-Reranker 2B</b> (top-50 cross-encoder).
             </p>
           </div>
           <div class="spec-item">
             <span class="spec-key">Vocabularies</span>
             <p>
-              <b>4,585</b> RAM++ tags (<code>small</code>) ·
-              <b>22,985</b> ImageNet-21k + Places365 + Kinetics-400 phrases (<code>medium</code>) ·
-              <b>118,979</b> WordNet 3.0 nouns (<code>large</code>).
+              <b>4,585</b> RAM++ tags ·
+              <b>22,985</b> ImageNet-21k + Places365 + Kinetics-400 ·
+              <b>118,979</b> WordNet 3.0 nouns.
             </p>
           </div>
           <div class="spec-item">
-            <span class="spec-key">Judgements &amp; hardware</span>
+            <span class="spec-key">Evaluation &amp; hardware</span>
             <p>
-              Visible precision@5 scored across <b>12</b> clips (<b>60</b> top-5 slots per setup) by one
-              AI annotator (<a href="https://github.com/bal-r/embedding-lens/blob/main/experiments/judgements.json">judgements.json</a>).
-              Timing logged on Apple M3 Pro (18 GB).
-              <a href="https://github.com/bal-r/embedding-lens/tree/main/experiments">Experiment scripts ↗</a> ·
+              Precision@5 across <b>12</b> stratified clips (<b>60</b> top-5 predictions/setup,
+              <a href="https://github.com/bal-r/embedding-lens/blob/main/experiments/judgements.json">judgements.json</a>) ·
+              Apple M3 Pro (18 GB) ·
+              <a href="https://github.com/bal-r/embedding-lens/tree/main/experiments">scripts ↗</a> ·
               <a href="/data/results/agreement.json">agreement.json ↗</a>
             </p>
           </div>

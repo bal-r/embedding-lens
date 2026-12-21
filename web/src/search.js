@@ -40,7 +40,7 @@ const PRESET_NOTES = {
   "a dark tunnel at night": "Finds the 0:10 Höllental headlamp gorge at 3.8σ; SigLIP 2 also pulls in an Assetto Corsa underpass.",
 };
 
-export function createSearch(manifest, state, explorer, onQuerySync) {
+export function createSearch(manifest, state, explorer, onQuerySync, onOpenWorkbench) {
   const $ = (id) => document.getElementById(id);
   const form = $("search-form");
   const input = $("search-input");
@@ -92,9 +92,13 @@ export function createSearch(manifest, state, explorer, onQuerySync) {
   }
 
   function updateHint() {
-    hint.textContent = backend.live
-      ? "Live backend connected: free-text sentences embed on demand."
-      : "Static mode: 12 precomputed queries available across all 3 models.";
+    if (backend.live) {
+      hint.hidden = false;
+      hint.textContent = "Live backend connected: free-text queries embed on demand.";
+    } else {
+      hint.hidden = true;
+      hint.textContent = "";
+    }
   }
 
   async function run(query, { userInitiated = false } = {}) {
@@ -111,9 +115,11 @@ export function createSearch(manifest, state, explorer, onQuerySync) {
 
     if (!scores) {
       if (!backend.live) {
-        hint.textContent = "Free-text search requires the live model server. Pick one of the 12 precomputed queries above.";
+        hint.hidden = false;
+        hint.textContent = "Free-text search requires the live model server. Pick one of the 12 preset queries above.";
         return;
       }
+      hint.hidden = false;
       const done = busy(form.querySelector("button"), "Embedding…");
       const stop = waiting(hint, `Embedding query with ${SHORT_MODELS[model] || model}…`);
       try {
@@ -186,9 +192,8 @@ export function createSearch(manifest, state, explorer, onQuerySync) {
         </div>`;
 
       const openInWorkbench = () => {
+        onOpenWorkbench?.("#explore");
         explorer.set({ video: vid, index: idx, compare: false });
-        const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-        document.getElementById("explore")?.scrollIntoView({ behavior: reduced ? "instant" : "smooth" });
       };
       card.querySelector(".result-open").addEventListener("click", openInWorkbench);
       card.querySelector(".meta-load").addEventListener("click", openInWorkbench);
@@ -217,9 +222,8 @@ export function createSearch(manifest, state, explorer, onQuerySync) {
         cell.title = `${shortTitle(v)} ${tc} (${s >= 0 ? "+" : "−"}${Math.abs(s).toFixed(2)}σ)`;
         cell.setAttribute("aria-label", `Open ${shortTitle(v)} ${tc} (${s.toFixed(1)}σ) in workbench`);
         cell.addEventListener("click", () => {
+          onOpenWorkbench?.("#explore");
           explorer.set({ video: v.id, index: j, compare: false });
-          const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-          document.getElementById("explore")?.scrollIntoView({ behavior: reduced ? "instant" : "smooth" });
         });
         cells.append(cell);
       }
