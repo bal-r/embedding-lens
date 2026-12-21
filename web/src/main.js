@@ -45,6 +45,12 @@ function statusPill() {
 }
 
 async function main() {
+  // Dev-only worst-case data toggle (?data=worst|empty|one|offline). Dead code in production.
+  if (import.meta.env.DEV) {
+    const { installDevFixtures } = await import("./dev-break-fixtures.js");
+    installDevFixtures();
+  }
+
   // 1. Fire cookieless $pageview FIRST before any history.replaceState touches location.search
   initAnalytics();
 

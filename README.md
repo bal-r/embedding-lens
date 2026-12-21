@@ -12,7 +12,7 @@ The public workbench ships 289 clips (`zugspitze:40` and `zugspitze:45` are with
 
 [![The embedding-lens workbench comparing ranked phrases, cosine bars, and concept lanes](docs/screenshots/explorer.jpg)](https://embedding-lens.balta-tech.com/#explore)
 
-*Workbench at Zugspitze 4:10 (`Qwen3-VL-Embedding 2B`, raw cosine, 22,985 phrases), showing proportional cosine bars, vector delta since `t − 5s`, and timeline concept lanes.*
+*Workbench at Zugspitze 4:10 (`Qwen3-VL-Embedding 2B`, raw cosine, 22,985 phrases), showing cosine bars drawn from 0 and scaled to the #1 phrase, the Qwen3-VL delta since 4:05, and timeline concept lanes.*
 
 ## Key measured findings
 

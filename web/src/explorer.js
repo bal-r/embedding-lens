@@ -1,7 +1,19 @@
 // Workbench: pick a video, scrub 5-second clips, play the 5s YouTube excerpt inline, inspect
 // ranked phrases with proportional score bars, and compare all 3 encoders side by side.
 import { trackModelCompared, trackVideoClipPlayed } from "./analytics.js";
-import { formatTime, loadLanes, loadReadouts, spriteUrl, timeOf, youtubeEmbedUrl, youtubeSeconds, youtubeUrl } from "./data.js";
+import {
+  formatScore,
+  formatTime,
+  loadLanes,
+  loadReadouts,
+  plural,
+  shortTitle,
+  spriteUrl,
+  timeOf,
+  youtubeEmbedUrl,
+  youtubeSeconds,
+  youtubeUrl,
+} from "./data.js";
 import { isAvailable, visibleIndices } from "./segments.js";
 import { buildCanonicalPlayUrl } from "./url-state.js";
 
@@ -17,6 +29,13 @@ const LENS_TITLES = { raw: "Raw cosine", centered: "Mean-centred", sparse: "Spar
 const TIER_LABELS = { small: "4.6k", medium: "23k", large: "119k" };
 const SHORT_MODELS = { qwen3vl: "Qwen3-VL 2B", gemma2: "EmbeddingGemma 2", siglip2: "SigLIP 2" };
 const LANE_COUNT = 6;
+const BAR_NOTE = `<p class="phrase-foot">Bars start at 0 and scale to each list's #1 score.</p>`;
+
+// Hubs named in the published findings: short tokens that EmbeddingGemma 2's raw cone puts on top
+// of unrelated clips, plus rare anchors the sparse readout leans on. A word being short is not
+// enough (ice, car, jet and ski are real, visible answers).
+const KNOWN_HUBS = /^(net|mew|emu|bug|hen|ewe)$|myotis|greenling|corydalis|pleurothallis|spectrograph|twitterer|intelnet|spadefoot|beggarman/;
+export const isKnownHub = (phrase) => KNOWN_HUBS.test(String(phrase).toLowerCase());
 
 export function esc(text) {
   return String(text ?? "")
@@ -56,8 +75,8 @@ export function createExplorer(manifest, state) {
       <span class="thumb" style="background-image:url(${spriteUrl(`${video.id}:${middle}`)})">
         <span class="world">${video.world === "sim" ? "Sim" : "Camera"}</span>
       </span>
-      <span class="name">${esc(video.title.split(",")[0])}</span>
-      <span class="sub">${count} clips · ${formatTime(video.duration)}</span>`;
+      <span class="name" title="${esc(video.title)}">${esc(shortTitle(video))}</span>
+      <span class="sub">${plural(count, "clip")} · ${formatTime(video.duration)}</span>`;
     tab.addEventListener("click", () => {
       const targetIndex = video.id === state.video ? state.index : (video.thumbnailIndex ?? 0);
       set({ video: video.id, index: targetIndex });
@@ -204,7 +223,7 @@ export function createExplorer(manifest, state) {
         b.dataset.index = i;
         const tc = formatTime(i * manifest.segmentSeconds);
         b.title = tc;
-        b.setAttribute("aria-label", `${video.title.split(",")[0]} at ${tc}`);
+        b.setAttribute("aria-label", `${shortTitle(video)} at ${tc}`);
         b.style.backgroundImage = `url(${spriteUrl(`${video.id}:${i}`)})`;
         b.addEventListener("click", () => set({ index: i }));
         frames.append(b);
@@ -265,6 +284,7 @@ export function createExplorer(manifest, state) {
     const l = document.createElement("span");
     l.className = `strip-label ${kind}`;
     l.textContent = label;
+    l.title = label;
     labels.append(l);
     return r;
   }
@@ -277,22 +297,20 @@ export function createExplorer(manifest, state) {
 
   function renderPhraseRows(words, count = 12, { instant = false } = {}) {
     const top = words.slice(0, count);
-    if (!top.length) return `<p class="hint">No phrases available.</p>`;
-    const scores = top.map(([, s]) => s);
-    const max = Math.max(...scores);
-    const min = Math.min(...scores);
-    const span = max - min;
+    if (!top.length) return `<p class="hint">No phrases exported for this clip at this vocabulary size.</p>`;
+    // Honest bars: drawn from 0 and scaled to this list's #1 score, so 0.683 vs 0.693 reads as
+    // 99% vs 100%, never as a 10× gap. Negative scores draw no bar.
+    const best = Math.max(...top.map(([, s]) => s));
     return `<ol class="phrase-table${instant ? " is-instant" : ""}">
       ${top
         .map(([phrase, score], idx) => {
-          // Relative fill within the visible top-N spread while preserving minimum visual presence
-          const ratio = span > 1e-4 ? 0.16 + 0.84 * ((score - min) / span) : 0.85;
-          const isShortHub = phrase.length <= 3;
+          const ratio = best > 0 ? Math.max(0, Math.min(1, score / best)) : 0;
+          const hub = isKnownHub(phrase);
           return `<li class="phrase-row${idx < 3 ? " is-top" : ""}">
             <span class="phrase-rank">#${idx + 1}</span>
-            <span class="phrase-text">${esc(phrase)}${isShortHub ? '<span class="hub-tag" title="Short high-frequency hub token">hub</span>' : ""}</span>
-            <span class="phrase-bar"><span style="transform:scaleX(${ratio.toFixed(3)})"></span></span>
-            <span class="phrase-score">${score.toFixed(3)}</span>
+            <span class="phrase-text">${esc(phrase)}${hub ? '<span class="hub-tag" title="Hub: lands near many unrelated clips">hub</span>' : ""}</span>
+            <span class="phrase-bar" title="${Math.round(ratio * 100)}% of the #1 score"><span style="transform:scaleX(${ratio.toFixed(3)})"></span></span>
+            <span class="phrase-score">${formatScore(score)}</span>
           </li>`;
         })
         .join("")}
@@ -348,17 +366,25 @@ export function createExplorer(manifest, state) {
     }
     $("lens-note").textContent = note;
 
-    // Vector delta since previous public moment
+    // Vector delta since the previous clip, always named after the model it belongs to
     const prevKey = `${state.video}:${state.index - 1}`;
-    const change = isAvailable(manifest, prevKey) ? primaryData?.change : null;
+    const prevPublic = isAvailable(manifest, prevKey);
+    const change = prevPublic ? primaryData?.change : null;
     const prevTime = formatTime(clipStart - manifest.segmentSeconds);
+    const deltaOwner = esc(SHORT_MODELS[state.model] || activeModelMeta.label);
     if (!change) {
-      $("change").innerHTML = `<span class="change-label">Since t − 5s</span><span class="change-none">First clip in sequence (no preceding vector)</span>`;
+      const why =
+        state.index === 0
+          ? "First clip of this video, nothing to subtract"
+          : !prevPublic
+            ? `The ${prevTime} clip is withheld from the public demo, so no delta is shown`
+            : "No delta exported for this clip";
+      $("change").innerHTML = `<span class="change-label">${deltaOwner} Δ</span><span class="change-none">${why}</span>`;
     } else if (!change.appeared.length && !change.faded.length) {
-      $("change").innerHTML = `<span class="change-label">Since ${prevTime} · Δ ${change.amount.toFixed(3)}</span><span class="change-none">Static vector</span>`;
+      $("change").innerHTML = `<span class="change-label">${deltaOwner} Δ since ${prevTime} · ${change.amount.toFixed(3)}</span><span class="change-none">No phrase entered or left the top list</span>`;
     } else {
       $("change").innerHTML =
-        `<span class="change-label">Since ${prevTime} · Δ ${change.amount.toFixed(3)}</span>` +
+        `<span class="change-label">${deltaOwner} Δ since ${prevTime} · ${change.amount.toFixed(3)}</span>` +
         `<span class="change-pills">` +
         change.appeared.slice(0, 3).map((w) => `<span class="delta-pill plus">+${esc(w)}</span>`).join("") +
         change.faded.slice(0, 3).map((w) => `<span class="delta-pill minus">−${esc(w)}</span>`).join("") +
@@ -369,7 +395,7 @@ export function createExplorer(manifest, state) {
       $("readout-summary").innerHTML =
         `<b>${esc(activeModelMeta.label)}</b> <span class="sep">·</span> ${esc(LENS_TITLES[state.lens])} <span class="sep">·</span> ${tierCount} phrases`;
       phraseView.classList.remove("is-compare");
-      phraseView.innerHTML = renderPhraseRows(words, state.lens === "sparse" ? 6 : 12, { instant });
+      phraseView.innerHTML = renderPhraseRows(words, state.lens === "sparse" ? 6 : 12, { instant }) + (words.length ? BAR_NOTE : "");
     } else {
       $("readout-summary").innerHTML =
         `<b>All 3 encoders side by side</b> <span class="sep">·</span> ${esc(LENS_TITLES[state.lens])} <span class="sep">·</span> ${tierCount} phrases`;
@@ -400,7 +426,7 @@ export function createExplorer(manifest, state) {
             </div>`;
           })
           .join("")}
-      </div>`;
+      </div>${BAR_NOTE}`;
       phraseView.querySelectorAll("[data-focus-model]").forEach((btn) => {
         btn.addEventListener("click", () => set({ model: btn.dataset.focusModel, compare: false }));
       });

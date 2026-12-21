@@ -1,11 +1,13 @@
 // Rerank: connected second-stage view inside the Workbench. Draws the top-8 slope movement
 // from embedding readout to Qwen3-VL-Reranker 2B (top-50 re-sort) with exact rank delta badges.
-import { backend, formatTime, liveRerank, loadReadouts, loadRerank, spriteUrl, timeOf, youtubeSeconds } from "./data.js";
+import { backend, formatScore, formatTime, liveRerank, loadReadouts, loadRerank, shortTitle, spriteUrl, timeOf, youtubeSeconds } from "./data.js";
 import { esc } from "./explorer.js";
 import { busy, waiting } from "./wait.js";
 
 const ROWS = 8;
-const ROW_H = 34;
+// Slope rows are absolutely positioned, so their pitch follows the root font size (browser text
+// size / zoom) instead of a fixed 34px that overlapping 2x text would spill out of.
+const rootPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 
 export function createRerank(manifest, state, explorer) {
   const root = document.getElementById("rerank-root");
@@ -28,7 +30,7 @@ export function createRerank(manifest, state, explorer) {
     const clipTime = formatTime(timeOf(manifest, key));
     const ytNote = video?.offset ? ` (YT ${formatTime(youtubeSeconds(manifest, key))})` : "";
     meta.innerHTML =
-      `<b>${esc(video.title.split(",")[0])} · ${clipTime}${ytNote}</b>` +
+      `<b>${esc(shortTitle(video))} · ${clipTime}${ytNote}</b>` +
       `<span>First stage: ${esc(model.label)} (${lens === "centered" ? "mean-centred" : "raw"}) · ${tierLabel}</span>`;
 
     const [readouts, reranked] = await Promise.all([
@@ -44,7 +46,9 @@ export function createRerank(manifest, state, explorer) {
       root.dataset.empty = "";
       emptyBox.hidden = false;
       emptyText.textContent =
-        "Precomputed top-50 reranking ships for the 23k and 119k vocabularies across all three encoders. Switch to 23k phrases for instant results.";
+        state.tier === "small"
+          ? "Precomputed top-50 reranking ships for the 23k and 119k vocabularies. Switch to 23k phrases for instant results."
+          : "No precomputed rerank for this clip at this vocabulary size.";
       switchTierBtn.hidden = state.tier !== "small";
       updateLive();
       return;
@@ -68,25 +72,30 @@ export function createRerank(manifest, state, explorer) {
 
   function draw(before, after, k) {
     const width = chart.getBoundingClientRect().width || 640;
-    const compact = width < 560;
+    const em = rootPx() / 16;
+    const ROW_H = Math.round(34 * em);
+    const compact = width < 560 * em;
+    // Never promise 8 rows when the table holds fewer (tiny k, partial exports).
+    const rows = Math.max(1, Math.min(ROWS, Math.max(before.length, after.length)));
+    const shownBefore = Math.min(rows, before.length);
 
     if (compact) {
       // Clean 2-column structured diff cards on narrow phones so zero text truncates or collides
-      const rightRank = new Map(after.slice(0, ROWS).map(([p], i) => [p, i + 1]));
+      const rightRank = new Map(after.slice(0, rows).map(([p], i) => [p, i + 1]));
       chart.innerHTML = `
         <div class="rerank-mobile-grid">
           <div class="rerank-col">
-            <div class="rerank-col-title">First-stage top ${ROWS}</div>
+            <div class="rerank-col-title">First-stage top ${shownBefore}</div>
             <ol class="rerank-list">
               ${before
-                .slice(0, ROWS)
+                .slice(0, rows)
                 .map(([p], i) => {
                   const dest = rightRank.get(p);
                   const dropped = dest === undefined;
                   const diff = dropped ? null : i + 1 - dest;
                   return `<li class="${dropped ? "is-dropped" : ""}">
                     <span class="rr-rank">#${i + 1}</span>
-                    <span class="rr-word">${esc(p)}</span>
+                    <span class="rr-word" title="${esc(p)}">${esc(p)}</span>
                     <span class="rr-badge ${dropped ? "badge-drop" : diff > 0 ? "badge-up" : diff < 0 ? "badge-down" : "badge-same"}">
                       ${dropped ? "dropped" : diff > 0 ? `→ #${dest}` : diff < 0 ? `→ #${dest}` : "="}
                     </span>
@@ -99,14 +108,14 @@ export function createRerank(manifest, state, explorer) {
             <div class="rerank-col-title">Reranked (from top ${k})</div>
             <ol class="rerank-list">
               ${after
-                .slice(0, ROWS)
+                .slice(0, rows)
                 .map(([p, logit, from], j) => {
                   const b = deltaBadge(from, j);
                   return `<li>
                     <span class="rr-rank">#${j + 1}</span>
-                    <span class="rr-word">${esc(p)}</span>
+                    <span class="rr-word" title="${esc(p)}">${esc(p)}</span>
                     <span class="rr-badge ${b.cls}">${esc(b.text)}</span>
-                    <span class="rr-logit">${logit.toFixed(2)}</span>
+                    <span class="rr-logit">${formatScore(logit, 2)}</span>
                   </li>`;
                 })
                 .join("")}
@@ -117,21 +126,21 @@ export function createRerank(manifest, state, explorer) {
     }
 
     // Desktop / tablet slope chart with exact rank delta badges & scores
-    const leftCol = Math.min(230, Math.round(width * 0.33));
-    const rightCol = Math.min(285, Math.round(width * 0.41));
+    const leftCol = Math.min(230 * em, Math.round(width * 0.33));
+    const rightCol = Math.min(285 * em, Math.round(width * 0.41));
     const x1 = leftCol;
     const x2 = width - rightCol;
     const mid = (x1 + x2) / 2;
-    const height = ROWS * ROW_H + 44;
-    const y = (i) => 28 + i * ROW_H;
+    const height = rows * ROW_H + Math.round(44 * em);
+    const y = (i) => Math.round(28 * em) + i * ROW_H;
     const deep = height - 6;
 
-    const rightRank = new Map(after.slice(0, ROWS).map(([p], i) => [p, i]));
+    const rightRank = new Map(after.slice(0, rows).map(([p], i) => [p, i]));
     const lines = [];
     const leftRows = [];
     const rightRows = [];
 
-    before.slice(0, ROWS).forEach(([p], i) => {
+    before.slice(0, rows).forEach(([p], i) => {
       const j = rightRank.get(p);
       const kept = j !== undefined;
       const cls = kept ? (j < i ? "up" : j > i ? "down" : "same") : "out";
@@ -145,7 +154,7 @@ export function createRerank(manifest, state, explorer) {
         </div>`);
     });
 
-    after.slice(0, ROWS).forEach(([p, logit, from], j) => {
+    after.slice(0, rows).forEach(([p, logit, from], j) => {
       const fromTop = from <= ROWS;
       if (!fromTop) {
         lines.push(`<path class="new" d="M${x1 + 6},${deep} C${mid},${deep} ${mid},${y(j)} ${x2 - 6},${y(j)}" />`);
@@ -156,21 +165,21 @@ export function createRerank(manifest, state, explorer) {
           <span class="rr-rank">#${j + 1}</span>
           <span class="rr-word" title="${esc(p)}">${esc(p)}</span>
           <span class="rr-badge ${b.cls}">${esc(b.text)}</span>
-          <span class="rr-logit">${logit.toFixed(2)}</span>
+          <span class="rr-logit">${formatScore(logit, 2)}</span>
         </div>`);
     });
 
     chart.innerHTML = `
       <div class="slope-stage" style="height:${height}px">
-        <div class="slope-head left" style="width:${leftCol}px">Embedding top ${ROWS}</div>
+        <div class="slope-head left" style="width:${leftCol}px">Embedding top ${shownBefore}</div>
         <div class="slope-head right" style="width:${rightCol}px">Qwen3-VL-Reranker (top ${k})</div>
-        <svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Slope comparison from embedding top 8 to reranked top 8">
+        <svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Slope comparison from embedding top ${shownBefore} to reranked top ${Math.min(rows, after.length)}">
           <g class="lines">${lines.join("")}</g>
         </svg>
         ${leftRows.join("")}
         ${rightRows.join("")}
-        <div class="slope-foot left" style="width:${leftCol}px">candidates #9–${k}</div>
-        <div class="slope-foot right" style="width:${rightCol}px">fell out of top ${ROWS}</div>
+        ${k > ROWS ? `<div class="slope-foot left" style="width:${leftCol}px">candidates #${ROWS + 1}–${k}</div>` : ""}
+        <div class="slope-foot right" style="width:${rightCol}px">fell out of top ${rows}</div>
       </div>`;
   }
 

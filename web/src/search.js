@@ -1,7 +1,7 @@
 // Reverse search: text to clip. Clicking any result card loads that clip into the Workbench;
 // a secondary link opens the exact YouTube timestamp.
 import { trackSearchExecuted } from "./analytics.js";
-import { backend, formatTime, liveSearch, loadSearch, spriteUrl, timeOf, youtubeSeconds, youtubeUrl } from "./data.js";
+import { backend, formatTime, liveSearch, loadSearch, plural, shortTitle, spriteUrl, timeOf, youtubeSeconds, youtubeUrl } from "./data.js";
 import { esc, offsetOf } from "./explorer.js";
 import { alignLiveScores, rankResults } from "./search-ranking.js";
 import { isAvailable } from "./segments.js";
@@ -154,7 +154,9 @@ export function createSearch(manifest, state, explorer, onQuerySync) {
     const modelLabel = SHORT_MODELS[state.model] || state.model;
     const extraNote = PRESET_NOTES[query] ? ` ${PRESET_NOTES[query]}` : "";
     summary.textContent =
-      `${order.length} ${order.length === 1 ? "clip" : "clips"} across ${videos} ${videos === 1 ? "video" : "videos"} (${modelLabel}, z-score above corpus mean).` +
+      (order.length
+        ? `${plural(order.length, "clip")} across ${plural(videos, "video")} (${modelLabel}, z-score above corpus mean).`
+        : `No clip scored for “${query}” with ${modelLabel}.`) +
       extraNote;
 
     results.innerHTML = "";
@@ -168,7 +170,7 @@ export function createSearch(manifest, state, explorer, onQuerySync) {
       const clipTime = formatTime(timeOf(manifest, key));
       const ytUrl = youtubeUrl(manifest, key);
       const ytStart = formatTime(youtubeSeconds(manifest, key));
-      const shortName = SHORT_VIDEOS[vid] || video.title.split(",")[0];
+      const shortName = SHORT_VIDEOS[vid] || shortTitle(video);
       card.innerHTML = `
         <button type="button" class="result-open" aria-label="Load ${esc(shortName)} ${clipTime} in workbench">
           <div class="sprite" style="background-image:url(${spriteUrl(key)})"></div>
@@ -176,9 +178,9 @@ export function createSearch(manifest, state, explorer, onQuerySync) {
           <span class="open-badge">Inspect in workbench</span>
         </button>
         <div class="meta">
-          <button type="button" class="meta-load">${esc(shortName)} · ${clipTime}</button>
+          <button type="button" class="meta-load" title="${esc(video.title)} · ${clipTime}">${esc(shortName)} · ${clipTime}</button>
           <span class="meta-right">
-            <span class="zscore">${score >= 0 ? "+" : ""}${score.toFixed(1)}σ</span>
+            <span class="zscore">${score >= 0 ? "+" : "−"}${Math.abs(score).toFixed(1)}σ</span>
             <a class="result-yt" href="${esc(ytUrl)}" target="_blank" rel="noopener" title="Watch on YouTube (${ytStart})" aria-label="Watch on YouTube">YT ↗</a>
           </span>
         </div>`;
@@ -195,12 +197,13 @@ export function createSearch(manifest, state, explorer, onQuerySync) {
 
     // Corpus heatmap lanes per video
     lanes.innerHTML = "";
+    lanes.hidden = !scores.some(Number.isFinite);
     const max = Math.max(1, ...scores.filter(Number.isFinite));
     for (const v of manifest.videos) {
       const start = offsetOf(manifest, v.id);
       const row = document.createElement("div");
       row.className = "search-lane";
-      row.innerHTML = `<span class="lane-video-name">${esc(v.title.split(",")[0])}</span><div class="cells"></div>`;
+      row.innerHTML = `<span class="lane-video-name" title="${esc(v.title)}">${esc(shortTitle(v))}</span><div class="cells"></div>`;
       const cells = row.querySelector(".cells");
       for (let j = 0; j < v.segments; j++) {
         if (!isAvailable(manifest, `${v.id}:${j}`)) continue;
@@ -211,8 +214,8 @@ export function createSearch(manifest, state, explorer, onQuerySync) {
         cell.className = "lane-hit";
         cell.style.opacity = Math.max(0.06, Math.min(1, s / max)).toFixed(2);
         const tc = formatTime(j * manifest.segmentSeconds);
-        cell.title = `${v.title.split(",")[0]} ${tc} (${s >= 0 ? "+" : ""}${s.toFixed(2)}σ)`;
-        cell.setAttribute("aria-label", `Open ${v.title.split(",")[0]} ${tc} (${s.toFixed(1)}σ) in workbench`);
+        cell.title = `${shortTitle(v)} ${tc} (${s >= 0 ? "+" : "−"}${Math.abs(s).toFixed(2)}σ)`;
+        cell.setAttribute("aria-label", `Open ${shortTitle(v)} ${tc} (${s.toFixed(1)}σ) in workbench`);
         cell.addEventListener("click", () => {
           explorer.set({ video: v.id, index: j, compare: false });
           const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;

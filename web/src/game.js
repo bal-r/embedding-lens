@@ -1,8 +1,8 @@
 // Beat the vector: write up to 5 words for a clip, inspect exact vocabulary ranks in tabular-nums,
 // compare against the model's top hubs, or open the round's clip straight in the Workbench.
 import { trackGameRoundScored } from "./analytics.js";
-import { backend, formatTime, liveScore, loadGameRanks, loadGameVocab, loadReadouts, spriteUrl, timeOf } from "./data.js";
-import { esc } from "./explorer.js";
+import { backend, formatTime, liveScore, loadGameRanks, loadGameVocab, loadReadouts, shortTitle, spriteUrl, timeOf } from "./data.js";
+import { esc, isKnownHub } from "./explorer.js";
 import { isAvailable } from "./segments.js";
 import { busy, waiting } from "./wait.js";
 
@@ -26,6 +26,7 @@ function variants(word) {
     if (f.endsWith("ies")) forms.push(`${f.slice(0, -3)}y`);
     if (f.endsWith("es")) forms.push(f.slice(0, -2));
     if (f.endsWith("s")) forms.push(f.slice(0, -1));
+    if (f.endsWith("e")) forms.push(f.slice(0, -1)); // British spellings: "ice axe" → WordNet "ice ax"
   }
   return [...new Set(forms)];
 }
@@ -59,9 +60,7 @@ function closest(word, vocab, n = 3) {
   return scored.sort((a, b) => a[0] - b[0]).slice(0, n).map(([, v]) => v);
 }
 
-function isHubLike(phrase) {
-  return phrase.length <= 3 || /myotis|greenling|corydalis|pleurothallis|spectrograph|twitterer|intelnet|spadefoot|beggarman/.test(phrase);
-}
+const isHubLike = isKnownHub;
 
 export function createGame(manifest, explorer) {
   const root = document.getElementById("game-root");
@@ -152,7 +151,7 @@ export function createGame(manifest, explorer) {
         </div>
         <div class="game-frame"><div class="sprite" style="background-image:url(${spriteUrl(key)})"></div></div>
         <div class="game-clip-bar">
-          <span class="hint">${esc(video.title.split(",")[0])} · ${clipTime}</span>
+          <span class="hint" title="${esc(video.title)}">${esc(shortTitle(video))} · ${clipTime}</span>
           <button type="button" class="btn small ghost" id="game-open-workbench">Open clip in workbench</button>
         </div>
       </div>
@@ -335,6 +334,10 @@ export function createGame(manifest, explorer) {
       result = await score(key);
     }
     button.disabled = true;
+    if (backend.live && !result.live) {
+      const note = root.querySelector("#game-mode-note");
+      if (note) note.textContent = `Live server did not answer, so these ranks come from the offline ${result.partial ? "top-24 readout" : `${result.size.toLocaleString()}-phrase table`}.`;
+    }
 
     const modelMeta = manifest.models.find((m) => m.id === activeModel) || manifest.models[0];
     const bestLens = modelMeta.bestLens;

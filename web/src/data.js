@@ -50,10 +50,29 @@ export function youtubeSeconds(manifest, key) {
 }
 
 export function formatTime(seconds) {
-  const total = Math.max(0, Math.floor(seconds));
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${String(s).padStart(2, "0")}`;
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = String(total % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+// "Zugspitze via Höllental, icy conditions" → "Zugspitze via Höllental". Splits on ", " only, so
+// numbers such as "2,962 m" stay intact.
+export function shortTitle(video) {
+  return String(video?.title ?? video?.id ?? "").split(/,\s/)[0];
+}
+
+const pluralRules = new Intl.PluralRules("en");
+export function plural(n, one, other = `${one}s`) {
+  return `${n.toLocaleString("en")} ${pluralRules.select(n) === "one" ? one : other}`;
+}
+
+// Typographic minus and fixed decimals for scores that can go negative (centred / SigLIP).
+export function formatScore(value, digits = 3) {
+  if (!Number.isFinite(value)) return "–";
+  const text = Math.abs(value).toFixed(digits);
+  return value < 0 && Number(text) !== 0 ? `−${text}` : text;
 }
 
 export function youtubeUrl(manifest, key) {

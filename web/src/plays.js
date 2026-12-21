@@ -1,7 +1,7 @@
 // Six concrete findings from the 291-clip study. Each card loads its exact (video, index, model,
 // readout, vocabulary) state into the Workbench and updates the URL.
 import { trackPlayLoaded } from "./analytics.js";
-import { formatTime, spriteUrl, timeOf } from "./data.js";
+import { formatTime, shortTitle, spriteUrl, timeOf } from "./data.js";
 
 export const PLAYS = [
   {
@@ -19,10 +19,10 @@ export const PLAYS = [
     metric: "0.56 cosine",
     title: "Raw modality-cone collapse on EmbeddingGemma 2",
     summary:
-      "Every video sits close to every word (0.56 mean cosine), so three-letter hubs — net, mew, emu, bug — top a Chrome T-Rex clip at 0:50. Mean-centring removes the shared offset; reranking lifts precision from 55% to 88%.",
-    patch: { video: "trex", index: 10, model: "gemma2", lens: "raw", tier: "medium", compare: false },
+      "Every video sits close to every word (0.56 mean cosine), so three-letter hubs (net, mew, emu, bug) top a Chrome T-Rex clip at 0:50. Mean-centring removes the shared offset; reranking lifts precision from 55% to 88%.",
+    patch: { video: "trex", index: 10, model: "gemma2", lens: "raw", tier: "medium", compare: true },
     anchor: "#explore",
-    cta: "Load T-Rex 0:50",
+    cta: "Compare T-Rex 0:50 across models",
   },
   {
     id: "vocab-rerank-rescue",
@@ -60,9 +60,9 @@ export const PLAYS = [
     title: "Real helmet camera vs. Assetto Corsa",
     summary:
       "A game-vs-camera linear probe separates all six videos at 0.95–0.96 ROC AUC by latching onto aircraft and mountain nouns. Restricted to real karting vs. Assetto Corsa, AUC drops to 0.61 (Qwen3-VL), 0.55 (SigLIP 2), and 0.50 (EmbeddingGemma 2, chance).",
-    patch: { video: "kart", index: 20, model: "qwen3vl", lens: "raw", tier: "medium", compare: true },
+    patch: { video: "kart", index: 20, model: "qwen3vl", lens: "raw", tier: "medium", compare: false },
     anchor: "#explore",
-    cta: "Compare all 3 models",
+    cta: "Load kart 1:40",
   },
 ];
 
@@ -97,18 +97,20 @@ export function createPlays(manifest, state, explorer) {
   for (const play of PLAYS) {
     const key = `${play.patch.video}:${play.patch.index}`;
     const video = manifest.videos.find((v) => v.id === play.patch.video);
-    const shortVideo = SHORT_VIDEO_NAMES[play.patch.video] || (video ? video.title.split(",")[0] : play.patch.video);
+    const shortVideo = SHORT_VIDEO_NAMES[play.patch.video] || (video ? shortTitle(video) : play.patch.video);
     const clipTime = formatTime(timeOf(manifest, key));
     const card = document.createElement("article");
     card.className = "play-card";
     card.dataset.play = play.id;
     card.innerHTML = `
-      <div class="play-thumb" style="background-image:url(${spriteUrl(key)})">
-        <span class="play-clip-tag">${shortVideo} · ${clipTime}</span>
+      <div class="play-thumb" style="background-image:url(${spriteUrl(key)})" aria-hidden="true">
         <span class="play-metric">${play.metric}</span>
       </div>
       <div class="play-body">
-        <h3>${play.title}</h3>
+        <div class="play-head">
+          <span class="play-where">${shortVideo} · ${clipTime}</span>
+          <h3>${play.title}</h3>
+        </div>
         <p>${play.summary}</p>
         <button type="button" class="play-btn" aria-pressed="false">
           <span class="play-btn-label">${play.cta}</span>
