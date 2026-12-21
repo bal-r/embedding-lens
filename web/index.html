@@ -62,27 +62,21 @@
         </svg>
         <span>embedding-lens</span>
       </a>
-      <nav class="tab-nav" role="tablist" aria-label="Views">
-        <a href="#findings" role="tab" data-tab="findings" aria-controls="findings" aria-selected="true">Findings</a>
-        <a href="#explore" role="tab" data-tab="explore" aria-controls="explore" aria-selected="false">Workbench</a>
-        <a href="#search" role="tab" data-tab="search" aria-controls="search" aria-selected="false">Search</a>
-        <a href="#game" role="tab" data-tab="game" aria-controls="game" aria-selected="false">Challenge</a>
-        <a href="#lab" role="tab" data-tab="lab" aria-controls="lab" aria-selected="false">Numbers</a>
+      <nav class="top-nav" aria-label="Sections">
+        <a href="#findings">Findings</a>
+        <a href="#explore">Workbench</a>
+        <a href="#search">Search</a>
+        <a href="#game">Challenge</a>
+        <a href="#lab">Numbers</a>
+        <a href="https://github.com/bal-r/embedding-lens" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
-      <div class="topbar-right">
-        <div class="segmented mode-toggle" id="copy-mode-toggle" role="group" aria-label="Explanation style">
-          <button type="button" data-mode-btn="readable" aria-pressed="true" title="Plain, application-focused explanation">Readable</button>
-          <button type="button" data-mode-btn="jargon" aria-pressed="false" title="Concise scientific terminology">Jargon</button>
-        </div>
-        <button class="status" id="status" type="button" aria-haspopup="dialog" aria-controls="backend-help" title="Inspect static snapshot vs. live model backend">
-          <span class="status-dot"></span><span class="status-text">Static</span>
-        </button>
-        <a class="topbar-ext" href="https://github.com/bal-r/embedding-lens" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
-      </div>
+      <button class="status" id="status" type="button" aria-haspopup="dialog" aria-controls="backend-help" title="Inspect static snapshot vs. live model backend">
+        <span class="status-dot"></span><span class="status-text">Static</span>
+      </button>
     </header>
 
     <main id="top">
-      <section id="findings" class="lead-section" role="tabpanel">
+      <section id="findings" class="lead-section">
         <div class="lead-head">
           <p class="provenance">
             <b data-stat="segments">289</b> five-second clips<span hidden data-stat="seconds">5</span>
@@ -94,22 +88,20 @@
             <span><b data-stat="vocab">118,979</b> nouns</span>
           </p>
           <h1>What video embeddings actually see</h1>
-          <p class="lede" data-copy="findings">
-            Video search and auto-tagging apps turn every clip into a list of numbers and match it against words.
-            Across 289 clips, here are six ways those matches break in real products — and how a fast second-pass
-            reranker fixes them.
+          <p class="lede">
+            Six empirical findings from testing Qwen3-VL 2B, EmbeddingGemma 2, and SigLIP 2 across 289
+            five-second clips — pick any card to load that moment below.
           </p>
         </div>
         <div class="findings-grid" id="findings-grid"></div>
       </section>
 
-      <section id="explore" class="panel workbench-panel" role="tabpanel" hidden>
+      <section id="explore" class="panel workbench-panel">
         <div class="section-head workbench-head">
           <div>
             <h2>Clip workbench</h2>
-            <p class="section-sub" data-copy="explore">
-              Open the black box behind video auto-tagging and highlight detection: pick any 5-second clip to see
-              which words each model ranks highest, play the clip inline, or compare all three models side by side.
+            <p class="section-sub">
+              Scrub 5-second clips, play the source video inline, or compare all three encoders side by side.
             </p>
           </div>
           <div class="workbench-tools">
@@ -176,10 +168,9 @@
           <div class="rerank-head">
             <div>
               <h3>Top-50 cross-modal rerank</h3>
-              <p class="section-sub" data-copy="rerank">
-                Fast embedding models guess from a distance; this second-pass model watches the clip together with
-                the top 50 guesses and promotes what is genuinely on screen. This two-stage pattern makes
-                large-dictionary video tagging reliable.
+              <p class="section-sub">
+                Qwen3-VL-Reranker 2B reads the 5-second clip jointly with the active encoder's top 50
+                candidates and re-orders them.
               </p>
             </div>
             <p class="rerank-meta" id="rerank-meta"></p>
@@ -199,14 +190,12 @@
         </div>
       </section>
 
-      <section id="search" class="panel" role="tabpanel" hidden>
+      <section id="search" class="panel">
         <div class="section-head split-head">
           <div>
             <h2>Text-to-clip search</h2>
-            <p class="section-sub" data-copy="search">
-              Type a scene description to find matching 5-second moments across footage — how search works in a
-              dashcam archive, sports library, or video editor. Notice where models nail dark tunnels yet confuse
-              a white browser game with open sky.
+            <p class="section-sub">
+              Rank all 289 clips by z-scored cosine similarity to a query; click any match to load it in the workbench.
             </p>
           </div>
           <div class="segmented" id="search-model-picker" role="group" aria-label="Search model"></div>
@@ -238,13 +227,12 @@
         <div class="search-lanes" id="search-lanes"></div>
       </section>
 
-      <section id="game" class="panel" role="tabpanel" hidden>
+      <section id="game" class="panel">
         <div class="section-head split-head">
           <div>
             <h2>Beat the vector</h2>
-            <p class="section-sub" data-copy="game">
-              Describe a random 5-second clip in plain words to see where human search terms land inside the
-              model's 23,000-word vocabulary — a quick reality check before shipping raw vector search to users.
+            <p class="section-sub">
+              Guess up to five words for a random clip to check their exact cosine rank inside the 23k vocabulary.
             </p>
           </div>
           <div class="segmented" id="game-model-picker" role="group" aria-label="Challenge model"></div>
@@ -252,13 +240,18 @@
         <div class="game" id="game-root"></div>
       </section>
 
-      <section id="lab" class="panel" role="tabpanel" hidden>
-        <div class="section-head">
-          <h2>Measured numbers and setup</h2>
-          <p class="section-sub" data-copy="lab">
-            Practical benchmarks for choosing a video search or tagging stack: visual accuracy vs. dictionary
-            size, second-pass reranker gains, Mac indexing speed, and where single vectors miss motion direction.
-          </p>
+      <section id="lab" class="panel">
+        <div class="section-head split-head">
+          <div>
+            <h2>Measured numbers and setup</h2>
+            <p class="section-sub" id="lab-sub">
+              Practical benchmarks for picking a video search or auto-tagging stack — toggle Jargon for formal metrics.
+            </p>
+          </div>
+          <div class="segmented mode-toggle" id="lab-mode-toggle" role="group" aria-label="Chart explanation style">
+            <button type="button" data-mode-btn="readable" aria-pressed="true" title="Plain, application-focused explanation">Readable</button>
+            <button type="button" data-mode-btn="jargon" aria-pressed="false" title="Concise scientific terminology">Jargon</button>
+          </div>
         </div>
         <div class="spec-block" aria-label="Experimental setup">
           <div class="spec-item">

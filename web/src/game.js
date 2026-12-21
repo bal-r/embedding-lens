@@ -62,7 +62,7 @@ function closest(word, vocab, n = 3) {
 
 const isHubLike = isKnownHub;
 
-export function createGame(manifest, explorer, onOpenWorkbench) {
+export function createGame(manifest, explorer) {
   const root = document.getElementById("game-root");
   const modelPicker = document.getElementById("game-model-picker");
   let activeModel = manifest.defaultModel;
@@ -123,8 +123,9 @@ export function createGame(manifest, explorer, onOpenWorkbench) {
   function openRoundInWorkbench(key) {
     const [vid, idx] = key.split(":");
     const modelMeta = manifest.models.find((m) => m.id === activeModel) || manifest.models[0];
-    onOpenWorkbench?.("#explore");
     explorer.set({ video: vid, index: Number(idx), model: activeModel, lens: modelMeta.bestLens, tier: "medium", compare: false });
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById("explore")?.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "start" });
   }
 
   function modeDescription() {

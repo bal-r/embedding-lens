@@ -18,20 +18,16 @@ const SHORT_VIDEOS = {
   trex: "Chrome T-Rex",
 };
 
-// Order presets so revealing probes & cross-video queries appear right up front
-const PRESET_ORDER = [
+// Show the 8 sharpest presets on one row; all 12 precomputed queries still work if typed or linked.
+const VISIBLE_PRESETS = [
   "a dark tunnel at night",
   "a computer screen",
   "sky",
   "snow and ice",
   "a summit cross",
-  "climbing a ladder",
   "a fighter jet over the sea",
-  "a runway",
   "racing",
   "road",
-  "mountains",
-  "outdoors",
 ];
 
 const PRESET_NOTES = {
@@ -40,7 +36,7 @@ const PRESET_NOTES = {
   "a dark tunnel at night": "Finds the 0:10 Höllental headlamp gorge at 3.8σ; SigLIP 2 also pulls in an Assetto Corsa underpass.",
 };
 
-export function createSearch(manifest, state, explorer, onQuerySync, onOpenWorkbench) {
+export function createSearch(manifest, state, explorer, onQuerySync) {
   const $ = (id) => document.getElementById(id);
   const form = $("search-form");
   const input = $("search-input");
@@ -75,10 +71,8 @@ export function createSearch(manifest, state, explorer, onQuerySync, onOpenWorkb
   async function renderPresets() {
     const data = await loadSearch(state.model);
     const available = new Set(data.queries);
-    const ordered = [
-      ...PRESET_ORDER.filter((q) => available.has(q)),
-      ...data.queries.filter((q) => !PRESET_ORDER.includes(q)),
-    ];
+    const ordered = VISIBLE_PRESETS.filter((q) => available.has(q));
+    if (active && available.has(active) && !ordered.includes(active)) ordered.push(active);
     presets.innerHTML = "";
     for (const q of ordered) {
       const b = document.createElement("button");
@@ -192,8 +186,9 @@ export function createSearch(manifest, state, explorer, onQuerySync, onOpenWorkb
         </div>`;
 
       const openInWorkbench = () => {
-        onOpenWorkbench?.("#explore");
         explorer.set({ video: vid, index: idx, compare: false });
+        const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        document.getElementById("explore")?.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "start" });
       };
       card.querySelector(".result-open").addEventListener("click", openInWorkbench);
       card.querySelector(".meta-load").addEventListener("click", openInWorkbench);
@@ -222,8 +217,9 @@ export function createSearch(manifest, state, explorer, onQuerySync, onOpenWorkb
         cell.title = `${shortTitle(v)} ${tc} (${s >= 0 ? "+" : "−"}${Math.abs(s).toFixed(2)}σ)`;
         cell.setAttribute("aria-label", `Open ${shortTitle(v)} ${tc} (${s.toFixed(1)}σ) in workbench`);
         cell.addEventListener("click", () => {
-          onOpenWorkbench?.("#explore");
           explorer.set({ video: v.id, index: j, compare: false });
+          const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+          document.getElementById("explore")?.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "start" });
         });
         cells.append(cell);
       }
